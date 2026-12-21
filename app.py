@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections import OrderedDict
-from datetime import timedelta
+from datetime import date, timedelta
 from functools import lru_cache
 import math
 import os
@@ -337,6 +337,70 @@ def title_people(node_id):
         return jsonify(error="Cast and crew temporarily unavailable."), 503
     response = app.make_response(render_template("credits.html", credits=credits, node_id=node_id,
                         return_to=_local_return(request.args.get("return_to"))))
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/api/episodes/<node_id>")
+def series_episodes(node_id):
+    try:
+        episodes = people.episode_dates(node_id)
+    except ValueError:
+        return jsonify(error="Invalid series."), 400
+    except people.MetadataUnavailable:
+        return jsonify(error="Episode dates temporarily unavailable."), 503
+    today = date.today()
+    days_to_next = (date.fromisoformat(episodes["next"]["date"]) - today).days if episodes and episodes.get("next") else None
+    response = app.make_response(render_template("episodes.html", episodes=episodes, today=today, days_to_next=days_to_next))
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/api/similar/<node_id>")
+def similar_titles(node_id):
+    try:
+        titles = people.similar_titles(node_id)
+    except ValueError:
+        return jsonify(error="Invalid title."), 400
+    except people.MetadataUnavailable:
+        return jsonify(error="Similar titles temporarily unavailable."), 503
+    response = app.make_response(render_template("similar.html", titles=titles,
+                                 back=_local_return(request.args.get("back"))))
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+_SUGGESTIONS: dict[str, tuple[float, list]] = {}
+
+
+@app.route("/api/suggest")
+def suggest_titles():
+    """A few titles for the search box while typing."""
+    query = " ".join(request.args.get("q", "").split())[:100]
+    if len(query) < 2:
+        return jsonify(titles=[])
+    key = query.casefold()
+    hit = _SUGGESTIONS.get(key)
+    if hit and hit[0] > time.time():
+        rows = hit[1]
+    else:
+        try:
+            entries = search(title=query, country=DEFAULT_SEARCH_COUNTRY, language=DEFAULT_LANGUAGE, count=6)
+        except (JustWatchApiError, JustWatchHttpError):
+            return jsonify(titles=[]), 503
+        rows = []
+        for entry in entries:
+            try:
+                node_id = resolve_node_id(entry)
+            except ValueError:
+                continue
+            rows.append({"node_id": node_id, "title": entry.title, "year": entry.release_year or "",
+                         "type": entry.object_type, "poster": extract_poster_url(getattr(entry, "poster", None)),
+                         "description": (getattr(entry, "short_description", "") or "").strip()})
+        if len(_SUGGESTIONS) > 500:
+            _SUGGESTIONS.clear()
+        _SUGGESTIONS[key] = (time.time() + 600, rows)
+    response = jsonify(titles=rows)
     response.headers["Cache-Control"] = "no-store"
     return response
 

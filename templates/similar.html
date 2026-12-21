@@ -1,0 +1,15 @@
+{# "More like this": titles JustWatch lists as similar. #}
+<div class="similar-content">
+  {% if titles %}
+  <h3 class="similar-title">More like this</h3>
+  <div class="similar-strip">
+    {% for t in titles %}
+    <a class="similar-card" href="{{ url_for('index', action='availability', selected_node_id=t.node_id, selected_title=t.title, selected_object_type=t.type, selected_description=t.description, selected_poster_url=t.poster, title=t.title, back=back) }}">
+      <span class="similar-poster" aria-hidden="true"{% if t.poster %} style="background-image:url('{{ t.poster|replace('{profile}', 's166')|replace('{format}', 'webp')|e }}')"{% endif %}></span>
+      <span class="similar-name">{{ t.title }}</span>
+      <span class="similar-meta">{{ t.year }}{% if t.year %} · {% endif %}{{ 'Film' if t.type == 'MOVIE' else 'Series' }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>

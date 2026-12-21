@@ -28,6 +28,14 @@ Services are grouped as: "Match my preferences" (my services, unless their langu
 
 First setup suggests a country without asking for location: the device time zone gives the location, and a non-English device language is preferred over it. If they disagree, setup offers both. Nothing is sent anywhere, and the choice can be changed. The service picker shows the country's services first; browse other countries to add more.
 
+## Suggestions and similar titles
+
+Typing two or more letters in the search box suggests up to six titles (JustWatch search, cached for 10 minutes per query); choosing one opens it directly, and Enter without a choice still runs a full search. Arrow keys, Enter and Escape work in the list. Each title page ends with "More like this", JustWatch's similar titles (cached for 24 hours), loaded after the page so it never delays availability.
+
+## Series episodes
+
+Series pages show the next episode with its air date and a countdown (or "Next episode not announced", or "Ended") and the last aired episode. Data comes from TVmaze (free, no key), matched by the IMDb ID JustWatch reports, cached for 6 hours and loaded after the page. Dates are TVmaze air dates, usually the US date. Series TVmaze doesn't know show nothing.
+
 ## Install as an app
 
 After preferences are saved, the home page suggests installing the app: an Install button where the browser supports it (Chrome, Edge, Android), Add to Home Screen instructions on iPhone and iPad, and Add to Dock on Mac Safari. It is hidden inside the installed app and once dismissed.

@@ -24,7 +24,7 @@ class MetadataUnavailable(Exception):
     pass
 
 
-def _cached(key, load):
+def _cached(key, load, ttl=86400):
     with _LOCK:
         hit = _CACHE.get(key)
         if hit and hit[0] > time.time():
@@ -39,7 +39,7 @@ def _cached(key, load):
             while len(_CACHE) > 256: _CACHE.popitem(last=False)
         raise MetadataUnavailable('Metadata temporarily unavailable') from error
     with _LOCK:
-        _CACHE[key] = (time.time() + 86400, result)
+        _CACHE[key] = (time.time() + ttl, result)
         _CACHE.move_to_end(key)
         while len(_CACHE) > 256: _CACHE.popitem(last=False)
     return result
@@ -314,10 +314,73 @@ COUNTRY_LANGUAGES = {
     'TR': 'TR', 'RU': 'RU', 'UA': 'UK', 'IL': 'HE', 'IR': 'FA',
     'MX': 'ES', 'AR': 'ES', 'CL': 'ES', 'CO': 'ES', 'PE': 'ES', 'BR': 'PT',
 }
+SIMILAR_QUERY = '''query Similar($id:ID!) { node(id:$id) { ... on MovieOrShow {
+  similarTitlesV2(country:US, first:12) { edges { node { id objectType
+    content(country:US,language:en) { title originalReleaseYear shortDescription posterUrl } } } } } } }'''
+
+
+def similar_titles(node_id):
+    """Titles JustWatch lists as similar, as title cards (cached)."""
+    if not re.fullmatch(r'(?:tm|ts)[0-9]{1,12}', node_id or ''): raise ValueError('Invalid title')
+    def load():
+        node = (_graphql(SIMILAR_QUERY, {'id': node_id}).get('node') or {})
+        edges = (node.get('similarTitlesV2') or {}).get('edges') or []
+        cards = [_title_card(edge.get('node') or {}, []) for edge in edges]
+        return [card for card in cards if card and card['node_id'] != node_id]
+    return _cached(('similar', node_id), load)
+
+
 ORIGIN_QUERY = '''query Origin($id:ID!) { node(id:$id) {
   ... on Movie { content(country:US,language:en) { productionCountries externalIds { imdbId } } }
   ... on Show { content(country:US,language:en) { productionCountries externalIds { imdbId } } }
 } }'''
+
+
+def _title_ids(node_id):
+    """Production countries and IMDb ID of a title (cached)."""
+    def load_title():
+        content = (_graphql(ORIGIN_QUERY, {'id': node_id}).get('node') or {}).get('content') or {}
+        return {'countries': [c.upper() for c in content.get('productionCountries') or [] if isinstance(c, str) and len(c) == 2],
+                'imdb_id': (content.get('externalIds') or {}).get('imdbId') or ''}
+    return _cached(('origin-title', node_id), load_title)
+
+
+TVMAZE_URL = 'https://api.tvmaze.com'
+
+
+def _episode(raw):
+    if not isinstance(raw, dict) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', raw.get('airdate') or ''):
+        return None
+    number = raw.get('number')
+    return {'season': raw.get('season') if isinstance(raw.get('season'), int) else None,
+            'number': number if isinstance(number, int) else None,
+            'name': str(raw.get('name') or '')[:200], 'date': raw['airdate']}
+
+
+def episode_dates(node_id):
+    """Last and next episode of a series from TVmaze, found by IMDb ID (cached 6 hours).
+
+    Returns None when TVmaze does not know the show.
+    """
+    if not re.fullmatch(r'ts[0-9]{1,12}', node_id or ''): raise ValueError('Invalid series')
+    imdb_id = _title_ids(node_id)['imdb_id']
+    if not re.fullmatch(r'tt[0-9]{7,12}', imdb_id):
+        return None
+    def load():
+        # TVmaze answers the lookup with a redirect to the show.
+        found = httpx.get(f'{TVMAZE_URL}/lookup/shows', params={'imdb': imdb_id}, timeout=8, follow_redirects=True)
+        if found.status_code == 404:
+            return {'found': False}
+        found.raise_for_status()
+        show_id = found.json().get('id')
+        if not isinstance(show_id, int): return {'found': False}
+        show = httpx.get(f'{TVMAZE_URL}/shows/{show_id}', params={'embed[]': ['previousepisode', 'nextepisode']}, timeout=8)
+        show.raise_for_status()
+        data = show.json(); embedded = data.get('_embedded') or {}
+        return {'found': True, 'status': str(data.get('status') or ''),
+                'previous': _episode(embedded.get('previousepisode')), 'next': _episode(embedded.get('nextepisode'))}
+    result = _cached(('episodes', imdb_id), load, ttl=6 * 3600)
+    return result if result.get('found') else None
 
 
 def original_language(node_id):
@@ -326,11 +389,7 @@ def original_language(node_id):
     Returns {'languages': [...], 'source': 'wikidata' | 'country' | '', 'countries': [...]}.
     """
     if not re.fullmatch(r'(?:tm|ts)[0-9]{1,12}', node_id or ''): raise ValueError('Invalid title')
-    def load_title():
-        content = (_graphql(ORIGIN_QUERY, {'id': node_id}).get('node') or {}).get('content') or {}
-        return {'countries': [c.upper() for c in content.get('productionCountries') or [] if isinstance(c, str) and len(c) == 2],
-                'imdb_id': (content.get('externalIds') or {}).get('imdbId') or ''}
-    title = _cached(('origin-title', node_id), load_title)
+    title = _title_ids(node_id)
     imdb_id = title['imdb_id']
     if re.fullmatch(r'tt[0-9]{7,12}', imdb_id):
         query = f'SELECT DISTINCT ?code WHERE {{ ?work wdt:P345 "{imdb_id}"; wdt:P364/wdt:P218 ?code }}'

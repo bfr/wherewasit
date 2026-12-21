@@ -114,6 +114,16 @@ class PeopleTest(unittest.TestCase):
         self.assertIn('selected_object_type=SHOW',response.location)
         self.assertIn('back=',response.location)
 
+    def test_long_crew_lists_show_three_then_the_rest_on_demand(self):
+        directors=[credit(str(9000+i),f'Director {i}','DIRECTOR','') for i in range(7)]
+        self.graph.return_value={'node':title('ts1',credits=[credit()]+directors)}
+        html=self.client.get('/api/credits/ts1').get_data(as_text=True)
+        line=html[html.index('class="crew-line"'):html.index('</p>',html.index('class="crew-line"'))]
+        self.assertIn('Director 2',line);self.assertNotIn('Director 3',line);self.assertIn('+4 more',line)
+        self.assertIn('All crew',html)
+        full=html[html.index('class="crew-full"'):]
+        self.assertIn('Director 6',full)
+
     def test_series_credits_labeled_with_episode_caveat(self):
         self.graph.return_value={'node':title('ts57850')}
         html=self.client.get('/api/credits/ts57850').get_data(as_text=True)

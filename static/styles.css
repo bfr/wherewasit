@@ -89,6 +89,32 @@ summary::-webkit-details-marker { display: none; }
   background: var(--surface);
 }
 .search:focus-within { border-color: var(--accent); }
+.search { position: relative; }
+.suggestions { position: absolute; z-index: 20; top: calc(100% + 6px); left: 0; right: 0; max-height: min(420px, 60vh); overflow-y: auto;
+  margin: 0; padding: 6px; list-style: none; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: 0 12px 32px rgb(0 0 0 / .45); }
+.suggestions[hidden] { display: none; }
+.suggestions li { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+.suggestions li:hover, .suggestions li[aria-selected="true"] { background: var(--surface-2); }
+.suggestion-poster { flex: none; width: 34px; aspect-ratio: 2 / 3; border-radius: 4px; background: var(--surface-2) center / cover no-repeat; }
+.suggestion-text { min-width: 0; }
+.suggestion-title { display: block; overflow: hidden; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.suggestion-meta { display: block; color: var(--ink-mute); font-size: 13px; }
+
+/* Series: next and last episode */
+.hero-episodes:empty { display: none; }
+.hero-episodes { margin-top: 6px; font-size: 14px; }
+.episodes-content { display: flex; flex-direction: column; gap: 1px; color: var(--ink-soft); }
+.episode.next { color: var(--ink); font-weight: 600; }
+
+/* More like this */
+.similar { margin-top: 24px; }
+.similar-title { margin-bottom: 10px; font-size: 17px; }
+.similar-strip { display: flex; gap: 10px; margin: 0 calc(var(--gutter) * -1); padding: 0 var(--gutter) 6px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; }
+.similar-strip::-webkit-scrollbar { display: none; }
+.similar-card { flex: none; width: 104px; color: inherit; text-decoration: none; scroll-snap-align: start; }
+.similar-poster { display: block; aspect-ratio: 2 / 3; border-radius: 8px; background: var(--surface-2) center / cover no-repeat; }
+.similar-name { display: -webkit-box; margin-top: 6px; overflow: hidden; font-size: 14px; font-weight: 600; line-height: 1.3; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.similar-meta { display: block; color: var(--ink-mute); font-size: 12px; }
 .search input[type="search"] {
   appearance: none;
   flex: 1;
@@ -286,6 +312,8 @@ summary::-webkit-details-marker { display: none; }
 
 /* ─── cast and crew ─── */
 .title-credits { margin-top: 28px; }
+.credit-more { color: var(--ink-mute); }
+.crew-full { margin-top: 8px; color: var(--ink-mute); font-size: 14px; }
 .crew-line { display: flex; flex-wrap: wrap; gap: 2px 16px; margin-top: 6px; color: var(--ink-mute); font-size: 14px; }
 .cast-preview {
   display: flex;
@@ -301,7 +329,7 @@ summary::-webkit-details-marker { display: none; }
 .actor-face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 25%; }
 .actor-photo-button { flex: none; padding: 0; border: 0; border-radius: 50%; background: none; cursor: zoom-in; }
 .actor-photo-button:focus-visible { border-radius: 50%; }
-.actor-text { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.actor-text { min-width: 0; max-width: 100%; overflow-wrap: break-word; hyphens: auto; }
 .actor-known { display: block; margin-top: 2px; }
 .actor-known[hidden] { display: none; }
 .cast-preview .actor-known { max-width: 100%; margin-top: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

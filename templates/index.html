@@ -21,7 +21,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" />
-  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}?v=20261222j" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}?v=20261222n" />
 </head>
 <body class="{{ 'has-content' if results or availability is not none }}">
   <div id="loading-overlay" class="loading-overlay" aria-live="polite" hidden>
@@ -43,9 +43,11 @@
 
     {# ── Search ──────────────────────────────────────────────────────── #}
     <form class="search" method="get" autocomplete="off">
-      <input name="title" type="search" enterkeyhint="search" aria-label="Film or series title" placeholder="Search a film or series" value="{{ title_query }}" required />
+      <input name="title" type="search" enterkeyhint="search" aria-label="Film or series title" placeholder="Search a film or series" value="{{ title_query }}" required
+             role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="suggestions" />
       <input type="hidden" name="action" value="search" />
       <button type="submit">Search</button>
+      <ul id="suggestions" class="suggestions" role="listbox" aria-label="Suggestions" hidden></ul>
     </form>
     {% include "preferences.html" %}
     {% if not results and availability is none %}
@@ -99,10 +101,10 @@
 
     {% if availability is not none %}{% include "availability.html" %}{% endif %}
 
-    <footer class="foot">Data from JustWatch, IMDb, OMDb, TMDB, Rotten Tomatoes, Wikidata and Wikimedia Commons</footer>
+    <footer class="foot">Data from JustWatch, IMDb, OMDb, TMDB, Rotten Tomatoes, TVmaze, Wikidata and Wikimedia Commons</footer>
   </div>
 
-  <script src="{{ url_for('static', filename='country-guess.js') }}?v=20261222j"></script>
-  <script src="{{ url_for('static', filename='app.js') }}?v=20261222j"></script>
+  <script src="{{ url_for('static', filename='country-guess.js') }}?v=20261222n"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=20261222n"></script>
 </body>
 </html>

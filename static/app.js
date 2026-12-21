@@ -282,6 +282,31 @@
       }
     } catch (_) { /* Optional portraits never interrupt the cast links. */ }
   }
+  async function loadEpisodes(root = document) {
+    const target = root.querySelector('[data-episodes-pending]');
+    if (!target) return;
+    const nodeId = target.dataset.episodesPending;
+    delete target.dataset.episodesPending;
+    try {
+      const response = await fetch(`/api/episodes/${encodeURIComponent(nodeId)}`, {cache:'no-store'});
+      if (!response.ok) return;
+      const content = new DOMParser().parseFromString(await response.text(), 'text/html').querySelector('.episodes-content');
+      if (content && target.isConnected) target.replaceChildren(content);
+    } catch (_) { /* Optional: availability works without it. */ }
+  }
+  async function loadSimilar(root = document) {
+    const target = root.querySelector('[data-similar-pending]');
+    if (!target) return;
+    const nodeId = target.dataset.similarPending;
+    delete target.dataset.similarPending;
+    try {
+      const params = new URLSearchParams({back: location.pathname + location.search + '#detail'});
+      const response = await fetch(`/api/similar/${encodeURIComponent(nodeId)}?${params}`, {cache:'no-store'});
+      if (!response.ok) return;
+      const content = new DOMParser().parseFromString(await response.text(), 'text/html').querySelector('.similar-content');
+      if (content && target.isConnected) target.replaceChildren(content);
+    } catch (_) { /* Optional: the page works without it. */ }
+  }
   async function loadCredits(root = document) {
     const target = root.querySelector('[data-credits-pending]');
     if (!target) return;
@@ -331,7 +356,7 @@
         replacement?.focus({preventScroll:true});
       }
       history.replaceState(null, '', url);
-      loadCredits(next);
+      loadCredits(next); loadSimilar(next); loadEpisodes(next);
       document.getElementById('filter-status').textContent = '';
     } catch (error) {
       if (error.name === 'AbortError' || revision !== filterRevision) return;
@@ -439,7 +464,63 @@
   updateInstall();
   updateSummary(); syncPills();
   loadRatings();
-  loadCredits();
+  loadCredits(); loadSimilar(); loadEpisodes();
+
+  // ── Search suggestions while typing ──
+  const searchInput = document.querySelector('.search input[name="title"]');
+  const suggestionList = document.getElementById('suggestions');
+  if (searchInput && suggestionList) {
+    let suggestTimer = 0, suggestController = null, active = -1;
+    const items = () => [...suggestionList.querySelectorAll('[role="option"]')];
+    const close = () => { suggestionList.hidden = true; searchInput.setAttribute('aria-expanded', 'false'); searchInput.removeAttribute('aria-activedescendant'); active = -1; };
+    const highlight = index => {
+      const list = items(); active = list.length ? (index + list.length) % list.length : -1;
+      list.forEach((el, i) => el.setAttribute('aria-selected', String(i === active)));
+      if (active >= 0) { searchInput.setAttribute('aria-activedescendant', list[active].id); list[active].scrollIntoView({block: 'nearest'}); }
+    };
+    const titleURL = t => '/?' + new URLSearchParams({action: 'availability', title: searchInput.value.trim(), selected_title: t.title,
+      selected_object_type: t.type, selected_description: t.description || '', selected_poster_url: t.poster || '', selected_node_id: t.node_id});
+    const open = t => { const overlay = document.getElementById('loading-overlay'); if (overlay) overlay.hidden = false; location.href = titleURL(t); };
+    function show(titles) {
+      suggestionList.replaceChildren(...titles.map((t, i) => {
+        const li = document.createElement('li'); li.id = `suggestion-${i}`; li.setAttribute('role', 'option'); li.setAttribute('aria-selected', 'false');
+        const poster = document.createElement('span'); poster.className = 'suggestion-poster';
+        if (t.poster) poster.style.backgroundImage = `url("${t.poster.replace('{profile}', 's166').replace('{format}', 'webp').replace('/s718/', '/s166/')}")`;
+        const text = document.createElement('span'); text.className = 'suggestion-text';
+        const name = document.createElement('span'); name.className = 'suggestion-title'; name.textContent = t.title;
+        const meta = document.createElement('span'); meta.className = 'suggestion-meta'; meta.textContent = `${t.year} · ${t.type === 'MOVIE' ? 'Film' : 'Series'}`;
+        text.append(name, meta); li.append(poster, text);
+        li.addEventListener('mousedown', event => event.preventDefault());  // Keep focus in the box.
+        li.addEventListener('click', () => open(t));
+        return li;
+      }));
+      suggestionList.hidden = !titles.length; searchInput.setAttribute('aria-expanded', String(!!titles.length)); active = -1;
+      suggestionList._titles = titles;
+    }
+    searchInput.addEventListener('input', () => {
+      clearTimeout(suggestTimer); suggestController?.abort();
+      const q = searchInput.value.trim();
+      if (q.length < 2) { close(); return; }
+      suggestTimer = setTimeout(async () => {
+        suggestController = new AbortController();
+        try {
+          const response = await fetch(`/api/suggest?${new URLSearchParams({q})}`, {signal: suggestController.signal});
+          if (!response.ok) return;
+          const data = await response.json();
+          if (searchInput.value.trim() === q) show(data.titles || []);
+        } catch (_) { /* Typing on: suggestions are optional. */ }
+      }, 200);
+    });
+    searchInput.addEventListener('keydown', event => {
+      if (suggestionList.hidden) return;
+      if (event.key === 'ArrowDown') { event.preventDefault(); highlight(active + 1); }
+      else if (event.key === 'ArrowUp') { event.preventDefault(); highlight(active - 1); }
+      else if (event.key === 'Escape') close();
+      else if (event.key === 'Enter' && active >= 0) { event.preventDefault(); open(suggestionList._titles[active]); }
+    });
+    searchInput.addEventListener('blur', () => { clearTimeout(suggestTimer); suggestController?.abort(); setTimeout(close, 100); });
+    searchInput.form.addEventListener('submit', close);
+  }
   if (!saved.saved) openPreferences();
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js', {scope:'/', updateViaCache:'none'}).catch(console.warn);

@@ -83,6 +83,7 @@
         {%- if origin and origin.languages %} · {% if origin.source == 'country' %}Probably {% endif %}{% for l in origin.languages %}{{ language_name(l) }}{{ ', ' if not loop.last }}{% endfor %} original
           <span class="origin-source">{% if origin.source != 'wikidata' %}(guessed from where it was made: {% for c in origin.countries %}{{ country_names.get(c, c) }}{{ ', ' if not loop.last }}{% endfor %}){% endif %}</span>
         {%- endif %}</p>
+      {% if selected_object_type == "SHOW" %}<p class="hero-episodes" data-episodes-pending="{{ selected_node_id }}" aria-live="polite"></p>{% endif %}
       <div class="title-ratings" aria-label="Title ratings" aria-live="polite" {% if not ratings %}data-ratings-pending="{{ selected_node_id }}"{% endif %}>
         {% if ratings %}{% include "ratings.html" %}{% else %}<span class="rating-missing">Loading ratings…</span>{% endif %}
       </div>
@@ -245,4 +246,5 @@
   {% else %}
   <div class="ledger"><div class="empty"><strong>Nothing matches these filters</strong>Open Filters and choose “Show everything” or “Reset to my defaults”. Your saved preferences won’t change.</div></div>
   {% endif %}
+  <div class="similar" data-similar-pending="{{ selected_node_id }}"></div>
 </section>
