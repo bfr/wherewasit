@@ -414,7 +414,7 @@
     if (!show) return;
     document.getElementById('install-app').hidden = how !== 'button';
     document.getElementById('install-text').textContent = {
-      button: 'Install it as an app. Your preferences come along.',
+      button: 'Save it as a PWA app. Your preferences come along.',
       ios: 'Tap Share, then “Add to Home Screen”. Your preferences come along.',
       mac: 'In Safari, choose File › Add to Dock. Your preferences come along.',
     }[how];
