@@ -26,6 +26,10 @@ Filter changes refresh results automatically, using cached offers when available
 
 The country suggestion comes from the browser language's region, not physical geolocation. Confirm or change it in setup. The service picker shows the country's services first; browse other countries to add more.
 
+## Ratings
+
+The selected-title card shows IMDb and Rotten Tomatoes critics' scores from the existing JustWatch data source, with no additional API key or subscription. Missing scores remain explicit. Ratings are cached for 24 hours and load separately when needed, so availability remains usable if ratings fail. See [docs/RATINGS.md](docs/RATINGS.md) for identity matching, source links, caching, and audience-score limitations.
+
 ## Verify
 
 ```sh

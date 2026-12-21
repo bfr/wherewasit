@@ -5,7 +5,7 @@
 //   - Same-origin assets: network-first with offline fallback
 //   - Cross-origin fonts/cdn: stale-while-revalidate
 
-const VERSION = "msno-v36";
+const VERSION = "msno-v38";
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const HTML_CACHE = `${VERSION}-html`;
@@ -66,6 +66,8 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
+  // Ratings use their own bounded server cache; do not retain stale failures offline.
+  if (url.origin === self.location.origin && url.pathname.startsWith('/api/ratings/')) return;
 
   // Navigation: network-first, fall back to HTML cache, then offline
   if (isNavigation(request)) {

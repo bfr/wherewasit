@@ -21,7 +21,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@400;600;700&family=Spectral:wght@400;500;600&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500&display=swap" />
-  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}?v=20261221d" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}?v=20261221f" />
 </head>
 <body>
   <div id="loading-overlay" class="loading-overlay" aria-live="polite" hidden>
@@ -134,6 +134,9 @@
           <p class="hero-meta">
             {{ "Feature film" if selected_object_type == "MOVIE" else "Series" if selected_object_type == "SHOW" else "Title" }}
           </p>
+          <div class="title-ratings" aria-label="Title ratings" aria-live="polite" {% if not ratings %}data-ratings-pending="{{ selected_node_id }}"{% endif %}>
+            {% if ratings %}{% include "ratings.html" %}{% else %}<span class="rating-missing">Loading ratings…</span>{% endif %}
+          </div>
           {% if selected_description %}
           <p class="hero-synopsis">{{ selected_description }}</p>
           {% endif %}
@@ -461,6 +464,6 @@
     </footer>
   </div>
 
-  <script src="{{ url_for('static', filename='app.js') }}?v=20261221d"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=20261221f"></script>
 </body>
 </html>

@@ -1,0 +1,19 @@
+<div class="rating-content">
+  <div class="rating-items">
+    <span class="rating-item rating-imdb">
+      {% if ratings.imdb_url %}<a href="{{ ratings.imdb_url }}" target="_blank" rel="noopener noreferrer" aria-label="Open this title on IMDb">IMDb</a>{% else %}<span>IMDb</span>{% endif %}
+      {% if ratings.imdb is not none %}<strong>{{ '%.1f'|format(ratings.imdb) }}<small>/10</small></strong>{% else %}<span class="rating-missing">Not available</span>{% endif %}
+      {% if ratings.imdb_votes %}<small>{{ '{:,}'.format(ratings.imdb_votes) }} votes</small>{% endif %}
+    </span>
+    <span class="rating-item rating-tomatoes">
+      <span>Rotten Tomatoes® <small>critics</small></span>
+      {% if ratings.tomatometer is not none %}<strong>{{ ratings.tomatometer }}%</strong>{% else %}<span class="rating-missing">Not available</span>{% endif %}
+    </span>
+  </div>
+  <p class="rating-source">
+    {% if ratings.temporary_failure %}Ratings temporarily unavailable.{% else %}
+    {% if ratings.source_url %}<a href="{{ ratings.source_url }}" target="_blank" rel="noopener noreferrer">Ratings via JustWatch</a>{% else %}Ratings via JustWatch{% endif %}
+    · Checked {{ ratings.checked }} · Refreshes daily
+    {% endif %}
+  </p>
+</div>

@@ -1458,3 +1458,20 @@ label.checkbox-pill:focus-within { outline:2px solid var(--accent); outline-offs
 .restriction-toggle.on { border-style:solid; }
 .filter-panel .pill { min-height:38px; padding:5px 10px; }
 @media (pointer:coarse) { .filter-panel .pill { min-height:44px; } }
+
+/* Ratings are supporting information, not another hero panel. */
+.title-ratings { margin:12px 0; font-size:13px; }
+.rating-items { display:flex; flex-wrap:wrap; gap:10px; }
+.rating-item { display:inline-flex; flex-wrap:wrap; align-items:baseline; gap:5px 8px; padding:8px 11px; border:1px solid var(--rule); border-left:3px solid var(--rating-accent); border-radius:8px; background:var(--paper); color:var(--ink); max-width:100%; }
+.rating-imdb { --rating-accent:#f5c518; }
+.rating-tomatoes { --rating-accent:#f47769; }
+.rating-item strong { color:var(--ink); font-size:23px; line-height:1.15; font-weight:700; font-variant-numeric:tabular-nums; }
+.rating-item > a, .rating-item > span:first-child { font-weight:600; }
+.rating-item small { font-size:11px; font-weight:400; color:var(--ink-mute); }
+.rating-item a, .rating-source a { color:inherit; text-decoration:underline; text-underline-offset:3px; }
+.rating-missing { color:var(--ink-mute); font-size:12px; }
+.rating-source { margin:6px 0 0; color:var(--ink-mute); font-size:10px; }
+@media (max-width:600px) {
+  .rating-items { flex-direction:column; gap:8px; }
+  .rating-item { flex-wrap:wrap; }
+}

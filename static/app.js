@@ -150,6 +150,22 @@
   });
 
   const FILTER_KEYS = ['monetizations', 'audio_languages', 'subtitle_languages', 'services', 'only_owned', 'audio_only', 'subtitles_only', 'services_only', 'filters_applied'];
+  async function loadRatings(root = document) {
+    const target = root.querySelector('[data-ratings-pending]');
+    if (!target) return;
+    const nodeId = target.dataset.ratingsPending;
+    delete target.dataset.ratingsPending;
+    try {
+      const response = await fetch(`/api/ratings/${encodeURIComponent(nodeId)}`, {cache:'no-store'});
+      if (!response.ok) throw new Error('Ratings unavailable');
+      const html = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const content = html.querySelector('.rating-content');
+      if (!content) throw new Error('Ratings unavailable');
+      if (target.isConnected) target.replaceChildren(content);
+    } catch (_) {
+      if (target.isConnected) target.textContent = 'IMDb: Not available · Rotten Tomatoes: Not available';
+    }
+  }
   async function applyFilters(url) {
     const revision = ++filterRevision;
     if (filterController) filterController.abort();
@@ -173,6 +189,7 @@
       const openServices = detail.querySelector('.service-filter')?.open;
       const openFilters = detail.querySelector('.filter-panel')?.open;
       detail.replaceWith(next); syncPills(next);
+      loadRatings(next);
       if (openFilters) next.querySelector('.filter-panel').open = true;
       if (openServices) next.querySelector('.service-filter').open = true;
       if (activeName) {
@@ -235,6 +252,7 @@
   });
   window.addEventListener('popstate', () => location.reload());
   updateSummary(); syncPills();
+  loadRatings();
   if (!saved.saved) openPreferences();
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js', {scope:'/', updateViaCache:'none'}).catch(console.warn);

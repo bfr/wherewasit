@@ -10,10 +10,12 @@ Statuses: **Backlog → Ready → In progress → Review → Done**.
 | --- | --- | --- | --- |
 | MSNO-01 | P1 | Set, remember, and prioritize my streaming services | Review — implemented locally |
 | MSNO-02 | P1 | Make audio and subtitle information easier to understand | In progress — readable names and filter semantics implemented |
-| MSNO-03 | P2 | Show IMDb and Rotten Tomatoes scores | Backlog |
+| MSNO-03 | P2 | Show IMDb and Rotten Tomatoes scores | Review — implemented locally via JustWatch |
 | MSNO-04 | P1 | Make the mobile header artwork visible | Review — implemented locally, not deployed |
 | MSNO-05 | P1 | Fix filter behavior and make toggled states obvious | Review — implemented locally |
 | MSNO-06 | P1 | Set and remember default audio and subtitle languages | Review — implemented locally |
+| MSNO-07 | P2 | Show cast, writers, directors, and more from each person | Backlog |
+| MSNO-08 | P2 | Discover similar movies | Backlog |
 
 Suggested order: release the mobile header adjustment, fix filter behavior (MSNO-05), then deliver the language UI and remembered defaults together (MSNO-02 and MSNO-06), followed by MSNO-01 and MSNO-03. Design MSNO-02, MSNO-05, and MSNO-06 together so language and offer-type controls behave consistently. Ratings-provider research can start independently of the UI work.
 
@@ -104,6 +106,8 @@ Current behavior: the UI uses language codes, flags, counts, colored badges, and
 - Persistent preferred audio/subtitle languages are requested in MSNO-06; design them alongside this display work.
 
 ## MSNO-03 — IMDb and Rotten Tomatoes scores
+
+**Implementation:** IMDb score and vote count, and Rotten Tomatoes critics' score, are now implemented locally using existing JustWatch metadata. No extra credentials, subscriptions, or dependencies. Exact node IDs prevent ambiguous title matches; a bounded 24-hour cache reuses search data, with asynchronous lookup for direct title links and graceful missing/error states. IMDb links to its exact title page; Rotten Tomatoes attribution links to the known JustWatch source listing rather than guessing a Rotten Tomatoes slug. Audience scores remain unavailable from this source. See [docs/RATINGS.md](docs/RATINGS.md). Validation: 34 backend tests plus live movie/series/missing-score checks and a 375px browser check. Not deployed yet.
 
 **Goal:** See useful rating information beside a title without leaving the app.
 
@@ -223,3 +227,63 @@ Implemented locally: the Filters panel starts as a single expandable summary row
 - Summary counts, Finland availability, and individual offers all reflect the same applied language preferences.
 - An empty result explains the active defaults and offers a clear recovery action.
 - Verify saved-default restoration, multiple-language matching, explicit Any language, reset, and temporary overrides with focused behavioral tests when implementing.
+
+## MSNO-07 — Cast, crew, and “More from this person”
+
+**Goal:** After selecting a movie, see its main actors, writers, and directors in the title-information panel, then discover more of their work.
+
+### Proposed first version
+
+- Add compact, clearly labeled Cast, Writers, and Directors rows to the selected-title panel. Show the main actors first; expand to see additional credits rather than making the panel dominate the mobile screen.
+- Make person names actionable. Selecting a person opens “More from [name]” with their other titles and the relevant role, such as actor, writer, or director.
+- For cast, show character names when provided. Deduplicate people with multiple credits without losing their roles.
+- Display related-title cards with title, year, movie/series type, and poster when available. Selecting a card opens that exact title's normal availability view.
+- Preserve the current title, search, scroll position, and preferences when returning from a person or related title.
+- Keep credits and filmography loading independent of streaming availability; missing credits or provider failures must not block watching options.
+
+### Research and decisions
+
+- Check existing JustWatch metadata for credits, stable person IDs, and filmography support before selecting another provider.
+- If another provider is needed, verify movie/series identity mapping, people with identical names, coverage, attribution, rate limits, caching rules, and cost before implementation. Do not select a paid plan without approval.
+- Define TV-series roles explicitly: creators, series writers, and episode directors must not be presented as interchangeable whole-series credits.
+- Start with a small filmography preview and load more on request. Default to the role that was selected; offer other roles if useful.
+
+### Acceptance criteria
+
+- A selected movie shows its principal cast, writers, and directors with distinct labels, and missing categories have a clear neutral state.
+- Two people with the same name are distinguished by stable IDs; a remake's credits do not get attached to a different release.
+- “More from this person” excludes the current title and identifies the person's role on each result.
+- Opening a related title resolves the correct movie/series and retains saved service/language priorities. Other options stay visible unless explicitly restricted.
+- Credits remain compact and usable on iPhone, with no large filmography dump inside the main title card.
+
+## MSNO-08 — Similar movies
+
+**Goal:** From a selected movie, find other movies with a similar feel and quickly check where to watch them.
+
+### Proposed first version
+
+- Add an on-demand “Similar movies” action or compact expandable section in the selected-title view.
+- Return a short, deduplicated list of related movies with title, release year, poster, and ratings when available.
+- Use a provider's recommendations/similar-title relationship when available. Assess how useful the results are before introducing an additional recommendation service.
+- Label a reason only when supported by data, for example shared genre or director; do not invent explanations for opaque provider recommendations.
+- Keep “Similar movies” distinct from “More from this person”: shared cast or crew alone should not be presented as proof of similarity.
+- Open a recommendation through the normal selected-title/availability flow, preserving a path back to the original movie.
+- Prioritize recommendations on the user's services when availability is known. Clearly mark unchecked availability, and do not claim a recommendation is watchable without checking it.
+- Preserve the preference-versus-filter distinction: saved services and languages affect ordering; exclusions require an explicit checkbox.
+
+### Research and decisions
+
+- Check existing JustWatch support, then evaluate another provider only if needed. Document recommendation coverage, identifier mapping, cost, attribution, and caching rules.
+- Decide whether the first version is movie-only, as requested, and define a separate “Similar shows” experience if extending to series.
+- Avoid querying full worldwide availability for every recommendation up front. Load recommendations separately and check availability on selection or through a bounded, cached country lookup.
+- No account, watch history, or AI subscription is required by default; personalized recommendations can be planned separately later.
+
+### Acceptance criteria
+
+- For several movies across different genres, review whether suggestions are useful and correctly matched by title identity/year.
+- The selected movie, duplicate releases, and unintended episodes are excluded.
+- Missing ratings, unavailable posters, an empty recommendation list, or a recommendation-provider failure do not disrupt the original title view.
+- Availability indicators distinguish confirmed matches on owned services from recommendations whose availability has not been checked.
+- Mobile results stay compact, and back navigation returns to the original title without losing preferences or filter state.
+
+Suggested sequence: complete the ratings rollout, research reusable title/person metadata, implement MSNO-07, then MSNO-08. Reuse identity mapping and compact related-title cards across both features.

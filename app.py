@@ -2,15 +2,19 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections import OrderedDict
 from datetime import timedelta
 from functools import lru_cache
+import math
 import os
+import re
+from threading import Lock
 import time
 from typing import Iterable
 from urllib.parse import urlsplit
 
 from flask import Flask, jsonify, redirect, render_template, request, send_from_directory, session, url_for
-from simplejustwatchapi import offers_for_countries, providers, search
+from simplejustwatchapi import details, offers_for_countries, providers, search
 from simplejustwatchapi.exceptions import JustWatchApiError, JustWatchHttpError
 
 app = Flask(__name__)
@@ -24,6 +28,9 @@ app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=365)
 
 _OFFERS_CACHE: dict[tuple[str, str, tuple[str, ...]], tuple[float, dict[str, list]]] = {}
 _PROVIDER_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
+_RATINGS_CACHE: OrderedDict[str, tuple[float, dict]] = OrderedDict()
+_RATINGS_LOCK = Lock()
+RATINGS_CACHE_TTL_SECONDS = 86400
 LANGUAGE_NAMES = dict(EN="English", FI="Finnish", SV="Swedish", NO="Norwegian", DA="Danish", DE="German", FR="French", ES="Spanish", IT="Italian", PT="Portuguese", NL="Dutch", ET="Estonian", LV="Latvian", LT="Lithuanian", PL="Polish", CS="Czech", SK="Slovak", HU="Hungarian", RO="Romanian", BG="Bulgarian", EL="Greek", TR="Turkish", RU="Russian", UK="Ukrainian", AR="Arabic", HE="Hebrew", HI="Hindi", JA="Japanese", KO="Korean", ZH="Chinese", TH="Thai", ID="Indonesian", MS="Malay", VI="Vietnamese", TA="Tamil", TE="Telugu")
 
 JUSTWATCH_COUNTRIES = {
@@ -200,6 +207,96 @@ def resolve_node_id(entry) -> str:
     if fallback is None:
         raise ValueError("Could not determine entry node ID for selected result.")
     return str(fallback)
+
+
+def _rating_number(value, maximum, allow_zero=True):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        value = float(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    if not math.isfinite(value) or value < 0 or value > maximum or (value == 0 and not allow_zero):
+        return None
+    return value
+
+
+def _ratings_from_entry(entry) -> dict:
+    scoring = getattr(entry, "scoring", None)
+    imdb = _rating_number(getattr(scoring, "imdb_score", None), 10, allow_zero=False)
+    tomatoes = _rating_number(getattr(scoring, "tomatometer", None), 100)
+    votes = getattr(scoring, "imdb_votes", None)
+    imdb_id = getattr(entry, "imdb_id", None) or ""
+    source_url = getattr(entry, "url", None) or ""
+    try:
+        source = urlsplit(source_url)
+        if source.scheme != "https" or source.netloc.lower() not in {"justwatch.com", "www.justwatch.com"}:
+            source_url = None
+    except ValueError:
+        source_url = None
+    return {
+        "imdb": imdb,
+        "imdb_votes": votes if isinstance(votes, int) and not isinstance(votes, bool) and votes > 0 else None,
+        "imdb_url": f"https://www.imdb.com/title/{imdb_id}/" if re.fullmatch(r"tt[0-9]{7,12}", imdb_id) else None,
+        "tomatometer": int(tomatoes) if tomatoes is not None else None,
+        "source_url": source_url,
+        "checked": time.strftime("%d %b %Y", time.gmtime()),
+        "temporary_failure": False,
+    }
+
+
+def _cache_ratings(node_id: str, ratings: dict, ttl=RATINGS_CACHE_TTL_SECONDS):
+    with _RATINGS_LOCK:
+        _RATINGS_CACHE[node_id] = (time.time() + ttl, ratings)
+        _RATINGS_CACHE.move_to_end(node_id)
+        while len(_RATINGS_CACHE) > 256:
+            _RATINGS_CACHE.popitem(last=False)
+
+
+def _cached_ratings(node_id: str):
+    with _RATINGS_LOCK:
+        cached = _RATINGS_CACHE.get(node_id)
+        if cached and time.time() < cached[0]:
+            _RATINGS_CACHE.move_to_end(node_id)
+            return cached[1]
+        _RATINGS_CACHE.pop(node_id, None)
+    return None
+
+
+def search_result_rows(entries):
+    rows = []
+    for i, entry in enumerate(entries, start=1):
+        node_id = resolve_node_id(entry)
+        _cache_ratings(node_id, _ratings_from_entry(entry))
+        rows.append({
+            "index": i, "title": entry.title, "year": entry.release_year or "?",
+            "object_type": entry.object_type,
+            "poster_url": extract_poster_url(getattr(entry, "poster", None)),
+            "description": (getattr(entry, "short_description", "") or "").strip(),
+            "entry_id": getattr(entry, "entry_id", ""), "object_id": getattr(entry, "object_id", ""),
+        })
+    return rows
+
+
+@app.route("/api/ratings/<node_id>")
+def title_ratings(node_id):
+    if not re.fullmatch(r"(?:tm|ts)[0-9]{1,12}", node_id):
+        return jsonify(error="Invalid title."), 400
+    ratings = _cached_ratings(node_id)
+    if ratings is None:
+        try:
+            entry = details(node_id, country=DEFAULT_SEARCH_COUNTRY, language=DEFAULT_LANGUAGE)
+            if resolve_node_id(entry) != node_id:
+                raise ValueError("Title identity mismatch")
+            ratings = _ratings_from_entry(entry)
+            _cache_ratings(node_id, ratings)
+        except (JustWatchApiError, JustWatchHttpError, ValueError, TypeError, AttributeError):
+            ratings = {"imdb": None, "imdb_votes": None, "imdb_url": None, "tomatometer": None,
+                       "source_url": None, "checked": None, "temporary_failure": True}
+            _cache_ratings(node_id, ratings, ttl=300)
+    response = app.make_response(render_template("ratings.html", ratings=ratings))
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def fetch_offers(node_id: str, language: str, countries: Iterable[str]) -> dict[str, list]:
@@ -571,6 +668,7 @@ def apply_availability_request(context: dict, params) -> None:
     context["selected_description"] = selected_description
     context["selected_poster_url"] = selected_poster_url
     context["selected_node_id"] = selected_node_id
+    context["ratings"] = _cached_ratings(selected_node_id)
     context["service_options"] = service_options
     context["monetization_options"] = monetization_options
     context["audio_language_options"] = sorted(set(audio_language_options) | selected_audio_languages, key=lambda lang: (lang not in selected_audio_languages, language_sort_key(lang)))
@@ -721,19 +819,7 @@ def index():
                 if not entries:
                     raise ValueError("No results found.")
 
-                context["results"] = [
-                    {
-                        "index": i,
-                        "title": entry.title,
-                        "year": entry.release_year or "?",
-                        "object_type": entry.object_type,
-                        "poster_url": extract_poster_url(getattr(entry, "poster", None)),
-                        "description": (getattr(entry, "short_description", "") or "").strip(),
-                        "entry_id": getattr(entry, "entry_id", ""),
-                        "object_id": getattr(entry, "object_id", ""),
-                    }
-                    for i, entry in enumerate(entries, start=1)
-                ]
+                context["results"] = search_result_rows(entries)
 
             elif action == "availability":
                 apply_availability_request(context, request.form)
@@ -758,19 +844,7 @@ def index():
                 )
                 if not entries:
                     raise ValueError("No results found.")
-                context["results"] = [
-                    {
-                        "index": i,
-                        "title": entry.title,
-                        "year": entry.release_year or "?",
-                        "object_type": entry.object_type,
-                        "poster_url": extract_poster_url(getattr(entry, "poster", None)),
-                        "description": (getattr(entry, "short_description", "") or "").strip(),
-                        "entry_id": getattr(entry, "entry_id", ""),
-                        "object_id": getattr(entry, "object_id", ""),
-                    }
-                    for i, entry in enumerate(entries, start=1)
-                ]
+                context["results"] = search_result_rows(entries)
             elif action == "availability":
                 apply_availability_request(context, request.args)
         except ValueError as exc:
