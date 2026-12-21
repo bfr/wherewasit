@@ -1387,9 +1387,12 @@ button.result:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 }
 
 /* Preferences and explicit filter states */
-.preference-bar { display:flex; align-items:center; justify-content:space-between; gap:16px; margin:0 0 20px; padding:16px; border:1px solid var(--rule); border-radius:var(--radius-m); background:var(--paper); }
+.preference-bar { display:flex; align-items:center; justify-content:flex-end; margin:-8px 0 16px; padding:0; }
 #preferences-summary { font-size:13px; color:var(--ink-soft); overflow-wrap:anywhere; }
 .preference-bar button { flex-shrink:0; }
+.preference-link { appearance:none; border:0; background:none; color:var(--ink-mute); font:inherit; font-size:12px; min-height:44px; padding:8px 0 8px 16px; cursor:pointer; }
+.preference-link:hover { color:var(--ink); text-decoration:underline; }
+.preference-link:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-radius:4px; }
 #preferences-dialog { color:var(--ink); background:var(--bg); border:1px solid var(--rule); border-radius:18px; width:min(680px, calc(100% - 24px)); max-height:90dvh; padding:24px; }
 #preferences-dialog::backdrop { background:rgba(0,0,0,.7); }
 #preferences-dialog h2 { margin:0 0 8px; font-size:28px; }
@@ -1421,7 +1424,6 @@ label.checkbox-pill:focus-within { outline:2px solid var(--accent); outline-offs
 #detail.filter-failed #filters-retry { display:inline-block; }
 .owned-badge { display:inline-block; font:600 11px var(--font-ui); padding:3px 7px; border-radius:6px; color:var(--ink); background:var(--accent-soft); margin-top:5px; }
 @media (max-width:600px) {
-  .preference-bar { flex-direction:column; align-items:stretch; gap:10px; }
   #preferences-dialog { padding:18px; }
   .preference-actions { bottom:-18px; }
   .filter-actions { justify-content:flex-start; }
