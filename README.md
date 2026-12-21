@@ -24,17 +24,30 @@ Owned services appear first without hiding alternatives. “Only my services” 
 
 Filter changes refresh results automatically, using cached offers when available. All counts, including Finland, describe the applied filters. “Reset to my defaults” restores saved priorities and turns off explicit language/service restrictions; “Show everything” temporarily removes restrictions. Neither deletes saved preferences. Deselecting every watch option deliberately matches no offers.
 
-The country suggestion comes from the browser language's region, not physical geolocation. Confirm or change it in setup. The service picker shows the country's services first; browse other countries to add more.
+Services are grouped as: "Match my preferences" (my services, unless their languages are known and none match); full matches (my audio and subtitles in the same offer, or the original-language audio with my subtitles); partial matches; services in my country that report no languages ("could match"); the rest; and last, my services where only the service matches. Regional variants such as en-GB count as their language. The original language comes from Wikidata (P364, matched by IMDb ID); if missing, it is guessed from a production country with one clear language (English for the US, UK, Ireland, Australia and New Zealand; multilingual countries are not guessed). The page says which source was used. The lookup is cached for 24 hours and never delays results by more than 2.5 seconds.
+
+First setup suggests a country without asking for location: the device time zone gives the location, and a non-English device language is preferred over it. If they disagree, setup offers both. Nothing is sent anywhere, and the choice can be changed. The service picker shows the country's services first; browse other countries to add more.
+
+## Install as an app
+
+After preferences are saved, the home page suggests installing the app: an Install button where the browser supports it (Chrome, Edge, Android), Add to Home Screen instructions on iPhone and iPad, and Add to Dock on Mac Safari. It is hidden inside the installed app and once dismissed.
+
+On iPhone an installed app does not share Safari's cookies, so the app's start link carries a signed copy of the saved preferences (`/?install=…`, via the manifest's `start_url` and, for Safari, the page address). On first launch the server adopts them only if the app has no preferences yet, then removes the token from the address. Later changes inside the app are kept, and later changes in Safari do not reach an already installed app. Saving preferences refreshes the link. The token is signed with `MSNO_SECRET_KEY`, not encrypted: it contains only country, languages and services, plus a login marker if installed while logged in. That marker lets the installed app skip the password page. This is a bot gate, not strong security: anyone with the link can open the app. Changing `MSNO_PASSWORD` cancels every existing link, and the marker does not reveal the password. A link made without logging in still goes through the password page, which keeps the link.
 
 ## Ratings
 
 The selected-title card shows IMDb and Rotten Tomatoes critics' scores from the existing JustWatch data source, with no additional API key or subscription. Missing scores remain explicit. Ratings are cached for 24 hours and load separately when needed, so availability remains usable if ratings fail. See [docs/RATINGS.md](docs/RATINGS.md) for identity matching, source links, caching, and audience-score limitations.
+
+## Cast and crew
+
+The selected-title card shows compact cast, director, and writer credits. Select a person to browse more of their work, then open a title to check availability. Cast and directors come from JustWatch; optional Wikidata enrichment supplies writers where available. Missing or incomplete credits are labeled. See [docs/PEOPLE.md](docs/PEOPLE.md) for identity matching, source limitations, caching, and navigation.
 
 ## Verify
 
 ```sh
 .venv/bin/python -m unittest discover -s tests -v
 node --check static/app.js
+node tests/country_guess.test.mjs
 node --check static/sw.js
 ```
 

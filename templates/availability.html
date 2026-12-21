@@ -1,0 +1,248 @@
+{# Selected title: the answer for Finland first, then everything else. #}
+{% set restricted = audio_only or subtitles_only or only_owned or services_only or selected_monetizations|length < monetization_options|length %}
+{% set owned = preferences.get('services', []) %}
+
+{# "English +12" — wanted languages by name, the rest as a count. #}
+{% macro lang_brief(langs, wanted) -%}
+  {% set hits = [] %}{% for l in langs if (l in wanted if wanted else is_preferred_language(l)) %}{% set _ = hits.append(l) %}{% endfor %}
+  {%- if not langs -%}<span class="muted">not reported</span>
+  {%- else -%}
+    {%- set shown = hits or langs[:2] -%}
+    <span class="{{ 'lang-hit' if hits }}">{% for l in shown %}{{ language_name(l) }}{{ ', ' if not loop.last }}{% endfor %}</span>
+    {%- if langs|length > shown|length %} <span class="muted">+{{ langs|length - shown|length }}</span>{% endif -%}
+  {%- endif -%}
+{%- endmacro %}
+{% macro lang_line(c) -%}
+  {% if not c.audio_languages and not c.subtitle_languages %}<span class="muted">Languages not reported</span>
+  {% else %}<span class="lang-part">Audio: {{ lang_brief(c.audio_languages, selected_audio_languages) }}</span> <span class="lang-part">Subtitles: {{ lang_brief(c.subtitle_languages, selected_subtitle_languages) }}</span>{% endif %}
+{%- endmacro %}
+{% macro lang_full(c) -%}
+  <dl class="lang-full">
+    <dt>Audio</dt><dd>{% for l in c.audio_languages %}{{ language_name(l) }}{{ ', ' if not loop.last }}{% else %}Not reported{% endfor %}</dd>
+    <dt>Subtitles</dt><dd>{% for l in c.subtitle_languages %}{{ language_name(l) }}{{ ', ' if not loop.last }}{% else %}Not reported{% endfor %}</dd>
+  </dl>
+{%- endmacro %}
+{% macro offers(list) -%}
+  <span class="offers">{% for o in list %}<span class="offer{{ ' included' if o.monetization_type in ('FLATRATE', 'FREE', 'ADS') }}">{{ o.label }}{% if o.price %} <b>{{ o.price }}</b>{% endif %}</span>{% endfor %}</span>
+{%- endmacro %}
+{# Which of my languages matched, as flags; names stay available to screen readers and on hover. #}
+{% macro lang_flags(langs) -%}
+  {% for l in langs %}{% set flag = language_flag(l) %}<span class="lang-flag" title="{{ language_name(l) }}">{% if flag %}<span aria-hidden="true">{{ flag }}</span><span class="sr-only">{{ language_name(l) }}</span>{% else %}{{ language_name(l) }}{% endif %}</span>{% endfor %}
+{%- endmacro %}
+{% set wants_languages = selected_audio_languages or selected_subtitle_languages %}
+{% macro lang_match(item, here=false) -%}
+  {% set unknown = not item.audio_languages and not item.subtitle_languages %}
+  {% if item.matched_audio or item.matched_subtitles or item.original_audio %}<span class="lang-match">
+    {%- if item.matched_audio %}<span>Audio: {{ lang_flags(item.matched_audio) }}</span>
+    {%- elif item.original_audio %}<span title="The original soundtrack">Audio: {{ lang_flags(item.original_audio) }} original</span>{% endif %}
+    {%- if item.matched_subtitles %}<span>Subtitles: {{ lang_flags(item.matched_subtitles) }}</span>
+    {%- elif unknown and selected_subtitle_languages %}<span class="unknown">Subtitles unknown</span>{% endif -%}
+  </span>
+  {%- elif unknown and wants_languages and here %}<span class="lang-match"><span class="unknown">Languages unknown · could match</span></span>{% endif %}
+{%- endmacro %}
+{% macro home_unknown(info) -%}
+  {% set here = info.by_country|selectattr('country', 'equalto', home_country)|first %}{{ here is defined and here and not here.audio_languages and not here.subtitle_languages }}
+{%- endmacro %}
+{% macro logo(name, url) -%}
+  <span class="logo" aria-hidden="true">{{ svc_initials(name) }}{% if url %}<img src="{{ url }}" alt="" loading="lazy" />{% endif %}</span>
+{%- endmacro %}
+
+{% macro service_row(service, info) %}
+<details class="row service" data-service="{{ service }}" data-keep="service:{{ service }}">
+  <summary>
+    {{ logo(service, info.icon_url) }}
+    <span class="row-main">
+      <span class="row-title">{{ service }}{% if service in owned %} <span class="tag">My service</span>{% endif %}</span>
+      {% if home_unknown(info) == 'True' and info.preference_score < 2 and wants_languages and not info.original_audio %}<span class="lang-match"><span class="unknown">Languages unknown in {{ country_names.get(home_country, home_country) }} · could match</span></span>{% else %}{{ lang_match(info) }}{% endif %}
+      <span class="row-sub">{% for t in info.offer_types %}{{ t.label }}{{ ', ' if not loop.last }}{% endfor %} · {{ info.countries|length }} {{ 'country' if info.countries|length == 1 else 'countries' }}</span>
+    </span>
+    <span class="flags" aria-hidden="true">{% for code in info.countries[:6] %}<span>{{ country_flag(code) }}</span>{% endfor %}</span>
+  </summary>
+  <div class="countries">
+    {% for c in info.by_country %}
+    {% set row %}
+        <span class="country-flag" aria-hidden="true">{{ country_flag(c.country) }}</span>
+        <span class="row-main">
+          <span class="country-head"><span class="country-name">{{ country_names.get(c.country, c.country) }}</span>{{ offers(c.offers) }}</span>
+          <span class="row-sub">{{ lang_line(c) }}</span>
+        </span>
+    {% endset %}
+    {% if c.audio_languages or c.subtitle_languages %}<details class="country"><summary>{{ row }}</summary>{{ lang_full(c) }}</details>
+    {% else %}<div class="country"><div class="row-static">{{ row }}</div></div>{% endif %}
+    {% endfor %}
+  </div>
+</details>
+{% endmacro %}
+
+<section id="detail">
+  <div class="hero">
+    <div class="hero-poster" aria-hidden="true"{% if selected_poster_url %} style="background-image:url('{{ selected_poster_url|e }}')"{% endif %}></div>
+    <div class="hero-head">
+      <h2 class="hero-title">{{ selected_title }}</h2>
+      <p class="hero-meta">{{ "Film" if selected_object_type == "MOVIE" else "Series" if selected_object_type == "SHOW" else "Title" }}
+        {%- if origin and origin.languages %} · {% if origin.source == 'country' %}Probably {% endif %}{% for l in origin.languages %}{{ language_name(l) }}{{ ', ' if not loop.last }}{% endfor %} original
+          <span class="origin-source">{% if origin.source != 'wikidata' %}(guessed from where it was made: {% for c in origin.countries %}{{ country_names.get(c, c) }}{{ ', ' if not loop.last }}{% endfor %}){% endif %}</span>
+        {%- endif %}</p>
+      <div class="title-ratings" aria-label="Title ratings" aria-live="polite" {% if not ratings %}data-ratings-pending="{{ selected_node_id }}"{% endif %}>
+        {% if ratings %}{% include "ratings.html" %}{% else %}<span class="rating-missing">Loading ratings…</span>{% endif %}
+      </div>
+    </div>
+    {% if selected_description %}<p class="hero-synopsis" tabindex="0" role="button" aria-expanded="false" title="Show the whole description">{{ selected_description }}</p>{% endif %}
+    <div class="title-credits" data-credits-pending="{{ selected_node_id }}" aria-live="polite"><span class="credit-missing">Loading cast and crew…</span></div>
+  </div>
+
+  {% if finland_summary %}
+  {% set fi_services = finland_summary.services %}
+  {% set abroad = [] %}{% for service, info in availability.items() if service in owned and 'FI' not in info.countries %}{% set _ = abroad.append((service, info)) %}{% endfor %}
+  {# Finland in two lines; the full list opens on tap. #}
+  <details class="panel answer" data-keep="finland">
+    <summary aria-labelledby="finland-heading">
+      <span class="answer-main">
+        <span class="answer-head">
+          <span id="finland-heading" class="answer-title"><span aria-hidden="true">🇫🇮</span> {{ 'Finland' if fi_services else ('No matches in Finland' if restricted else 'Not in Finland') }}</span>
+        </span>
+        {% if not fi_services and abroad %}<span class="answer-facts">My {{ abroad[0][0] }} has it in {{ abroad[0][1].countries|length }} {{ 'country' if abroad[0][1].countries|length == 1 else 'countries' }}</span>{% endif %}
+        {% if fi_services %}
+        {# Every Finnish service: logo, then how it is offered (subscription, free, or cheapest price). #}
+        <span class="answer-tiles">
+          {% for s in fi_services %}
+          {%- set kinds = s.offers|map(attribute='monetization_type')|list -%}
+          {%- set priced = s.offers|selectattr('price_value')|sort(attribute='price_value')|list -%}
+          <span class="answer-tile{% if s.name in owned %} mine{% endif %}" title="{{ s.name }}">
+            {{ logo(s.name, s.icon_url) }}
+            <span class="tile-label">{% if 'FLATRATE' in kinds %}Sub{% elif 'FREE' in kinds or 'ADS' in kinds %}Free{% elif priced %}{{ priced[0].price }}{% else %}{{ s.offers[0].label if s.offers else '' }}{% endif %}</span>
+            <span class="sr-only">{{ s.name }}</span>
+          </span>
+          {% endfor %}
+        </span>
+        {% endif %}
+      </span>
+    </summary>
+    {% for s in fi_services %}
+    {% set has_langs = s.audio_languages or s.subtitle_languages %}
+    {% set row %}
+        {{ logo(s.name, s.icon_url) }}
+        <span class="row-main">
+          <span class="country-head"><span class="row-title">{{ s.name }}{% if s.name in owned %} <span class="tag">My service</span>{% endif %}</span>{{ offers(s.offers) }}</span>
+          {% if s.matched_audio or s.matched_subtitles or s.original_audio or (wants_languages and home_country == 'FI' and not s.audio_languages and not s.subtitle_languages) %}{{ lang_match(s, home_country == 'FI') }}{% else %}<span class="row-sub">{{ lang_line(s) }}</span>{% endif %}
+        </span>
+    {% endset %}
+    {% if has_langs %}<details class="row" data-keep="fi:{{ s.name }}"><summary>{{ row }}</summary>{{ lang_full(s) }}</details>
+    {% else %}<div class="row"><div class="row-static">{{ row }}</div></div>{% endif %}
+    {% endfor %}
+    {% for service, info in availability.items() if service in owned and 'FI' not in info.countries %}
+    <p class="panel-note abroad">Your {{ service }} has it abroad: {% for code in info.countries[:4] %}{{ country_names.get(code, code) }}{{ ', ' if not loop.last }}{% endfor %}{% if info.countries|length > 4 %} and {{ info.countries|length - 4 }} more{% endif %}.</p>
+    {% endfor %}
+  </details>
+  {% endif %}
+
+<div class="section-head">
+    <h3>All countries</h3>
+    <span class="muted">{{ availability|length }} {{ 'service' if availability|length == 1 else 'services' }} in {{ total_country_count }} {{ 'country' if total_country_count == 1 else 'countries' }}</span>
+  </div>
+
+  <form method="get" id="filters-form" class="filters-form">
+    <input type="hidden" name="action" value="availability" />
+    <input type="hidden" name="filters_applied" value="1" />
+    <input type="hidden" name="title" value="{{ title_query }}" />
+    <input type="hidden" name="selected_title" value="{{ selected_title }}" />
+    <input type="hidden" name="selected_object_type" value="{{ selected_object_type or '' }}" />
+    <input type="hidden" name="selected_description" value="{{ selected_description or '' }}" />
+    <input type="hidden" name="selected_poster_url" value="{{ selected_poster_url or '' }}" />
+    <input type="hidden" name="selected_node_id" value="{{ selected_node_id }}" />
+      {% if related_back %}<input type="hidden" name="back" value="{{ related_back }}" />{% endif %}
+  <details class="filter-panel" id="filter-panel" data-keep="filters">
+    <summary>
+      <span class="filter-summary-label">Filters</span>
+      <span class="filter-summary-values">
+        {% if restricted %}
+        {% if audio_only %}<span class="tag">{% for l in selected_audio_languages %}{{ language_name(l) }}{{ ', ' if not loop.last }}{% else %}No{% endfor %} audio</span>{% endif %}
+        {% if subtitles_only %}<span class="tag">{% for l in selected_subtitle_languages %}{{ language_name(l) }}{{ ', ' if not loop.last }}{% else %}No{% endfor %} subtitles</span>{% endif %}
+        {% if only_owned %}<span class="tag">My services</span>{% endif %}
+        {% if services_only %}<span class="tag">{{ selected_services|length }} selected services</span>{% endif %}
+        {% if selected_monetizations|length < monetization_options|length %}<span class="tag">{% for mt in selected_monetizations %}{{ monetization_label(mt) }}{{ ', ' if not loop.last }}{% else %}No watch options{% endfor %}</span>{% endif %}
+        {% else %}Showing everything{% endif %}
+      </span>
+    </summary>
+    <div class="filters">
+
+      <div class="filter-group" role="group" aria-label="Watch options">
+        <h4>How to watch</h4>
+        <div class="pills">
+          {% for mt in monetization_options %}
+          <label class="pill checkbox-pill{% if mt in selected_monetizations %} on{% endif %}"><input type="checkbox" name="monetizations" value="{{ mt }}" {% if mt in selected_monetizations %}checked{% endif %} />{{ monetization_label(mt) }}</label>
+          {% endfor %}
+        </div>
+      </div>
+
+      {% for key, heading, options, selected, only_name, only_on, only_label in [
+        ('audio_languages', 'Audio', audio_language_options, selected_audio_languages, 'audio_only', audio_only, 'Only these audio languages'),
+        ('subtitle_languages', 'Subtitles', subtitle_language_options, selected_subtitle_languages, 'subtitles_only', subtitles_only, 'Only these subtitle languages')] %}
+      {% set lead = [selected|length, 4]|max %}
+      <div class="filter-group" role="group" aria-label="{{ heading }} languages">
+        <h4>{{ heading }}</h4>
+        {% macro language_pill(lang) %}<label class="pill checkbox-pill{% if lang in selected %} on{% endif %}"><input type="checkbox" name="{{ key }}" value="{{ lang }}" {% if lang in selected %}checked{% endif %} />{{ language_name(lang) }}</label>{% endmacro %}
+        <div class="pills">{% for lang in options[:lead] %}{{ language_pill(lang) }}{% endfor %}</div>
+        {% if options|length > lead %}
+        <details class="more" data-keep="more:{{ key }}"><summary>{{ options|length - lead }} more languages</summary>
+          <div class="pills">{% for lang in options[lead:] %}{{ language_pill(lang) }}{% endfor %}</div>
+        </details>
+        {% endif %}
+        <label class="switch checkbox-pill{% if only_on %} on{% endif %}"><input type="checkbox" name="{{ only_name }}" value="1" {% if only_on %}checked{% endif %} />{{ only_label }}</label>
+      </div>
+      {% endfor %}
+
+      <div class="filter-group" role="group" aria-label="Services">
+        <h4>Services</h4>
+        <label class="switch checkbox-pill{% if only_owned %} on{% endif %}"><input type="checkbox" name="only_owned" value="1" {% if only_owned %}checked{% endif %} />Only my services</label>
+        <details class="service-filter more" data-keep="more:services"><summary>Pick specific services</summary>
+          <div class="pills scroll">
+            {% for service in service_options %}
+            <label class="pill checkbox-pill{% if service.name in selected_services %} on{% endif %}"><input type="checkbox" name="services" value="{{ service.name }}" {% if service.name in selected_services %}checked{% endif %} />{{ service.name }}</label>
+            {% endfor %}
+          </div>
+          <label class="switch checkbox-pill{% if services_only %} on{% endif %}"><input type="checkbox" name="services_only" value="1" {% if services_only %}checked{% endif %} />Only selected services</label>
+        </details>
+      </div>
+
+      <p class="filter-explanation">Picked languages and services are listed first. Nothing is hidden until you turn on an “Only” switch.</p>
+      <div class="filter-actions">
+        <button type="button" id="filters-reset">Reset to my defaults</button>
+        <button type="button" id="filters-all">Show everything</button>
+        <button type="button" id="filters-save-defaults">Save languages as defaults</button>
+        <button type="button" id="filters-retry">Retry filters</button>
+        <noscript><button type="submit" class="apply-btn">Apply filters</button></noscript>
+      </div>
+    </div>
+  </details>
+  </form>
+  <p id="filter-status" role="status" aria-live="polite"></p>
+
+  {% if availability %}
+  {% set first = selected_services or owned %}
+  {# Groups follow the server's preference ranking; offer types are shown on each row. #}
+  {% set groups = {'first': [], 'languages': [], 'partly': [], 'could': [], 'other': [], 'service_only': []} %}
+  {% for service, info in availability.items() %}
+    {# My services go last only when their languages are known and none match. #}
+    {% set key = ('service_only' if wants_languages and info.preference_score == 0 and (info.audio_languages or info.subtitle_languages) and home_unknown(info) != 'True' else 'first') if service in first else ('languages' if info.preference_score >= 3 else ('partly' if info.preference_score == 2 else ('could' if wants_languages and (info.preference_score == 1 or home_unknown(info) == 'True') else 'other'))) %}
+    {% set _ = groups[key].append((service, info)) %}
+  {% endfor %}
+  <div class="ledger">
+    {% for key, heading in [('first', 'Match my preferences' if wants_languages else ('Picked services' if selected_services else 'My services')), ('languages', 'Match my languages'), ('partly', 'Partly match my languages'), ('could', 'Could match · languages not reported'), ('other', 'Other services' if groups.first or groups.languages or groups.partly or groups.could or groups.service_only else 'All services'),
+                            ('service_only', ('Picked' if selected_services else 'My') ~ ' services · only the service matches')] if groups[key] %}
+    {% set limit = groups[key]|length if key in ('first', 'languages', 'service_only') or groups[key]|length <= 6 else 5 %}
+    <section class="panel">
+      <div class="panel-head"><h4>{{ heading }}</h4><span class="muted">{{ groups[key]|length }}</span></div>
+      {% for service, info in groups[key][:limit] %}{{ service_row(service, info) }}{% endfor %}
+      {% if groups[key]|length > limit %}
+      <details class="show-all" data-keep="all:{{ key }}"><summary>{{ groups[key]|length - limit }} more services</summary>
+        {% for service, info in groups[key][limit:] %}{{ service_row(service, info) }}{% endfor %}
+      </details>
+      {% endif %}
+    </section>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="ledger"><div class="empty"><strong>Nothing matches these filters</strong>Open Filters and choose “Show everything” or “Reset to my defaults”. Your saved preferences won’t change.</div></div>
+  {% endif %}
+</section>

@@ -28,7 +28,7 @@ class RatingsTest(unittest.TestCase):
         self.assertIn('83%', html)
         self.assertIn('2,301,590 votes', html)
         self.assertIn('https://www.imdb.com/title/tt0133093/', html)
-        self.assertIn('Ratings via JustWatch', html)
+        self.assertNotIn('Ratings via', html)  # Sources are listed once, in the footer.
         self.assertIn('critics', html)
         self.assertEqual(response.headers['Cache-Control'], 'no-store')
         self.details.assert_called_once_with('tm10',country='US',language='en')
@@ -93,7 +93,7 @@ class RatingsTest(unittest.TestCase):
         self.details.assert_not_called()
 
     def test_availability_renders_before_cold_ratings_lookup(self):
-        with patch.object(module,'fetch_offers',return_value={}), patch.object(module,'_provider_data_for_country',return_value={}):
+        with patch.object(module,'fetch_offers',return_value={}), patch.object(module,'_provider_data_for_country',return_value={}),patch.object(module,'_original_language',return_value=None):
             response = self.client.get('/?action=availability&selected_node_id=tm10')
         self.assertEqual(response.status_code,200)
         self.assertIn('data-ratings-pending="tm10"',response.get_data(as_text=True))

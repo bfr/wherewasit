@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en" data-theme="ink">
+<head>
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>More from {{ person_name }} — No missä se nyt oli?</title>
+  <meta name="theme-color" content="#0f131b" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" />
+  <link rel="stylesheet" href="{{ url_for('static',filename='styles.css') }}?v=20261222i" />
+</head>
+<body>
+  <main class="shell filmography">
+    <a class="related-back" href="{{ return_to }}">← Back to selected title</a>
+    <h1>{{ person_name }}</h1>
+    {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+    {% if data %}
+    <p class="filmography-description">{{ {'ACTOR':'Acting credits','DIRECTOR':'Directing credits','WRITER':'Writing credits'}.get(role,'Credits') }}</p>
+    <div class="related-titles">
+    {% for title in data.titles %}
+      {% if title.node_id %}
+        {% set href = url_for('index',action='availability',selected_node_id=title.node_id,selected_title=title.title,selected_object_type=title.type,selected_description=title.description,selected_poster_url=title.poster,back=back_url) %}
+      {% else %}
+        {% set href = url_for('resolve_related',imdb_id=title.imdb_id,title=title.title,type=title.type,back=back_url) %}
+      {% endif %}
+      <a class="related-title" href="{{ href }}">
+        {% if title.poster %}<img src="{{ title.poster }}" alt="" loading="lazy" />{% endif %}
+        <div><h2>{{ title.title }}</h2><p>{{ title.year }} · {{ 'Film' if title.type == 'MOVIE' else 'Series' }}</p>
+        <p>{{ title.roles|join(', ') }}{% if title.character %} · {{ title.character }}{% endif %}</p></div>
+      </a>
+    {% else %}<p>No further titles in this set. {% if data.has_next %}Try the next page.{% endif %}</p>{% endfor %}
+    </div>
+    <nav class="filmography-pages" aria-label="Filmography pages">
+      {% if page > 0 %}<a href="{{ url_for('person_view',source=source,person_id=person_id,role=role,name=person_name,origin=origin,exclude=exclude,return_to=return_to,page=page-1) }}">← Previous</a>{% endif %}
+      {% if data.has_next and page < 20 %}<a href="{{ url_for('person_view',source=source,person_id=person_id,role=role,name=person_name,origin=origin,exclude=exclude,return_to=return_to,page=page+1) }}">More titles →</a>{% endif %}
+    </nav>
+    <p class="credits-note">{{ 'Selected writing credits. ' if source == 'wikidata' }}This list may be incomplete.</p>
+    {% endif %}
+  </main>
+  <script src="{{ url_for('static',filename='filmography.js') }}?v=20261222i"></script>
+</body>
+</html>

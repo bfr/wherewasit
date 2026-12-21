@@ -3,16 +3,16 @@
 </div>
 <dialog id="preferences-dialog" aria-labelledby="preferences-title">
   <form id="preferences-form">
-    <h2 id="preferences-title">Make it yours</h2>
+    <h2 id="preferences-title">Preferences</h2>
     <p id="preferences-summary" aria-live="polite">Choose your languages and streaming services</p>
-    <p>Choose once. Your languages and services will be remembered on this device and prioritized in every search. Other languages and services stay visible unless you explicitly restrict a title’s results.</p>
+    <p>Your languages and services are listed first in every search. Nothing else is hidden.</p>
     <label class="country-label" for="preference-country">Your country</label>
     <select id="preference-country" name="country">
       {% for code, name in preference_countries|dictsort %}
       <option value="{{ code }}" {% if code == preferences.get('country', 'FI') %}selected{% endif %}>{{ name }}</option>
       {% endfor %}
     </select>
-    <p id="country-hint" class="preference-hint">Services offered in this country appear first. You can also add services from another country.</p>
+    <p id="country-hint" class="preference-hint" aria-live="polite">Used to suggest streaming services.</p>
     {% for key, label in [('audio', 'Audio languages'), ('subtitles', 'Subtitle languages')] %}
     <fieldset class="preference-languages" data-language-group="{{ key }}">
       <legend>{{ label }}</legend>
@@ -26,7 +26,7 @@
     {% endfor %}
     <fieldset>
       <legend>My streaming services</legend>
-      <p>These appear first in results. Other services stay visible unless you choose “Only my services.” Rentals and purchases may still cost extra.</p>
+      <p>Rentals and purchases on these may still cost extra.</p>
       <button type="button" id="import-services" hidden>Review previous service selections</button>
       <p id="import-hint" hidden>Previously used filters are not necessarily subscriptions. Review the checked services, then save to confirm which you own.</p>
       <label for="catalog-country">Browse services available in</label>
@@ -47,4 +47,4 @@
     </div>
   </form>
 </dialog>
-<script id="saved-preferences" type="application/json">{{ {'saved': setup_done, 'values': preferences}|tojson }}</script>
+<script id="saved-preferences" type="application/json">{{ {'saved': setup_done, 'values': preferences, 'install_token': install_token}|tojson }}</script>

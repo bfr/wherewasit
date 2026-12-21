@@ -4,13 +4,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>No missä se nyt oli? — streaming availability ledger</title>
+  <title>No missä se nyt oli? — where to watch</title>
 
   {# ── PWA ───────────────────────────────────────────────────────────── #}
-  <link rel="manifest" href="/manifest.webmanifest" />
-  <meta name="theme-color" content="#2a5d8f" />
+  <link rel="manifest" id="manifest-link" href="/manifest.webmanifest{% if install_token %}?p={{ install_token }}{% endif %}" />
+  <meta name="theme-color" content="#0f131b" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black" />
   <meta name="apple-mobile-web-app-title" content="No missä se nyt oli" />
   <meta name="mobile-web-app-capable" content="yes" />
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/apple-touch-icon.png') }}" />
@@ -20,56 +20,58 @@
   {# ── Fonts + styles ────────────────────────────────────────────────── #}
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@400;600;700&family=Spectral:wght@400;500;600&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500&display=swap" />
-  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}?v=20261221f" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}?v=20261222i" />
 </head>
-<body>
+<body class="{{ 'has-content' if results or availability is not none }}">
   <div id="loading-overlay" class="loading-overlay" aria-live="polite" hidden>
     <div class="loading-card">
       <div class="loading-spinner" aria-hidden="true"></div>
       <div class="loading-title">Loading availability…</div>
-      <div class="loading-sub" id="loading-subtext">Fetching title data from JustWatch</div>
+      <div class="loading-sub" id="loading-subtext">Checking {{ country_order|length }} countries</div>
     </div>
   </div>
   <div class="shell">
 
     {# ── Masthead ────────────────────────────────────────────────────── #}
     <header class="masthead">
-      <div class="masthead-hero">
-        <div
-          class="masthead-art"
-          style="background-image:url('{{ url_for('static', filename='banner.png') }}');"
-          aria-hidden="true"
-        ></div>
+      <a class="masthead-link" href="/">
+        <span class="masthead-art" style="background-image:url('{{ url_for('static', filename='banner.png') }}');" aria-hidden="true"></span>
         <h1 class="masthead-title">No missä se nyt oli?</h1>
-      </div>
-      <div class="masthead-meta">
-        <div class="vol">Vol. 04 · Spring 2026</div>
-        <div>Locale <b>FI · EN</b></div>
-        <div>{{ country_order|length }} markets tracked</div>
-      </div>
+      </a>
     </header>
 
     {# ── Search ──────────────────────────────────────────────────────── #}
     <form class="search" method="get" autocomplete="off">
-      <input name="title" placeholder="search a title — past lives, severance, breaking bad…" value="{{ title_query }}" required />
+      <input name="title" type="search" enterkeyhint="search" aria-label="Film or series title" placeholder="Search a film or series" value="{{ title_query }}" required />
       <input type="hidden" name="action" value="search" />
-      <button type="submit">Look it up</button>
+      <button type="submit">Search</button>
     </form>
     {% include "preferences.html" %}
+    {% if not results and availability is none %}
+    <aside class="install-card" id="install-card" hidden aria-labelledby="install-title">
+      <div>
+        <h2 id="install-title">Get the app</h2>
+        <p id="install-text">Add it to your Home Screen. Your preferences come along.</p>
+      </div>
+      <div class="install-actions">
+        <button type="button" class="apply-btn" id="install-app" hidden>Install</button>
+        <button type="button" id="install-dismiss">Not now</button>
+      </div>
+    </aside>
+    {% endif %}
+
+    {% if related_back %}<a class="related-back" href="{{ related_back }}">← Back to filmography</a>
+    {% elif availability is not none and title_query %}<a class="related-back" href="{{ url_for('index', action='search', title=title_query) }}">← Results for “{{ title_query }}”</a>{% endif %}
 
     {% if error %}
-      <div class="error" role="alert" style="margin-top:14px;color:#b3261e;font-weight:600;">{{ error }}</div>
+      <div class="error" role="alert">{{ error }}</div>
     {% endif %}
 
     {# ── Search results ──────────────────────────────────────────────── #}
     {% if results %}
     <section>
-      <div class="section-title">
-        <span>Results</span>
-        <span class="count">{{ results|length }}</span>
-        <span class="rule"></span>
-      </div>
+      <div class="section-head"><h2>Results</h2></div>
       <div class="results">
         {% for r in results %}
         {% set rid = r.entry_id or r.object_id %}
@@ -83,23 +85,11 @@
           <input type="hidden" name="selected_poster_url" value="{{ r.poster_url }}" />
           <input type="hidden" name="selected_node_id" value="{{ rid }}" />
           <button type="submit" class="result{% if is_selected %} selected{% endif %}">
-            <div
-              class="result-poster"
-              aria-hidden="true"
-              {% if r.poster_url %}
-              style="background-image:url('{{ r.poster_url|e }}');background-size:cover;background-position:center;"
-              {% endif %}
-            ></div>
-            <div class="result-body">
-              <span class="result-index">№ {{ "%02d"|format(r.index) }}</span>
-              <h3 class="result-title">{{ r.title }}</h3>
-              <div class="result-meta">
-                {{ r.year }} <span class="dot-sep"></span> {{ "Film" if r.object_type == "MOVIE" else "Series" }}
-              </div>
-              <span class="result-cta">
-                {% if is_selected %}● Showing availability{% else %}View availability →{% endif %}
-              </span>
-            </div>
+            <span class="result-poster" aria-hidden="true"{% if r.poster_url %} style="background-image:url('{{ r.poster_url|e }}')"{% endif %}></span>
+            <span class="result-body">
+              <span class="result-title">{{ r.title }}</span>
+              <span class="result-meta">{{ r.year }} · {{ "Film" if r.object_type == "MOVIE" else "Series" }}</span>
+            </span>
           </button>
         </form>
         {% endfor %}
@@ -107,363 +97,12 @@
     </section>
     {% endif %}
 
-    {# ── Detail view ─────────────────────────────────────────────────── #}
-    {% if availability is not none %}
-    {% set svc_count = availability|length %}
-    {% set fi_count = finland_summary.services|length if finland_summary else 0 %}
+    {% if availability is not none %}{% include "availability.html" %}{% endif %}
 
-    <section id="detail">
-      <div class="section-title">
-        <span>Availability</span>
-        <span class="count">{{ svc_count }} services · {{ total_country_count }} markets</span>
-        <span class="rule"></span>
-      </div>
-
-      {# Hero #}
-      <div class="hero">
-        <div
-          class="hero-poster"
-          aria-hidden="true"
-          {% if selected_poster_url %}
-          style="background-image:url('{{ selected_poster_url|e }}');background-size:cover;background-position:center;"
-          {% endif %}
-        ></div>
-        <div class="hero-body">
-          <p class="hero-eyebrow">Selected title</p>
-          <h2 class="hero-title">{{ selected_title }}</h2>
-          <p class="hero-meta">
-            {{ "Feature film" if selected_object_type == "MOVIE" else "Series" if selected_object_type == "SHOW" else "Title" }}
-          </p>
-          <div class="title-ratings" aria-label="Title ratings" aria-live="polite" {% if not ratings %}data-ratings-pending="{{ selected_node_id }}"{% endif %}>
-            {% if ratings %}{% include "ratings.html" %}{% else %}<span class="rating-missing">Loading ratings…</span>{% endif %}
-          </div>
-          {% if selected_description %}
-          <p class="hero-synopsis">{{ selected_description }}</p>
-          {% endif %}
-          <div class="hero-stats">
-            <div>
-              <div class="stat-num">{{ svc_count }}</div>
-              <div class="stat-lbl">Services</div>
-            </div>
-            <div>
-              <div class="stat-num">{{ total_country_count }}</div>
-              <div class="stat-lbl">Countries</div>
-            </div>
-            <div>
-              <div class="stat-num">{{ fi_count }}</div>
-              <div class="stat-lbl">In Finland</div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {# Finland feature card #}
-      {% if finland_summary %}
-      <div class="fi-feature">
-        <div class="fi-mark">
-          <span class="fi-flag" aria-hidden="true">🇫🇮</span>
-          <div>
-            <div class="lbl">In Finland · matching your filters</div>
-            <div class="head">
-              {% if fi_count == 0 %}— ei näy{% else %}{{ fi_count }} {{ "service" if fi_count == 1 else "services" }}{% endif %}
-            </div>
-          </div>
-        </div>
-        <div class="fi-body">
-          {% if fi_count == 0 %}
-            <p class="fi-status">No offers in Finland match your current filters.</p>
-          {% else %}
-            <p class="fi-status">
-              Available on
-              {% if fi_count == 1 %}
-                <em>{{ finland_summary.services[0].name }}</em>.
-              {% else %}
-                <em>{{ fi_count }} streamers</em>, including <em>{{ finland_summary.services[0].name }}</em>.
-              {% endif %}
-            </p>
-            <div class="fi-services-row">
-              {% for s in finland_summary.services %}
-              <span class="fi-service-pill">
-                {% if s.icon_url %}
-                <img class="svc-logo" src="{{ s.icon_url }}" alt="{{ s.name }} logo" loading="lazy" />
-                {% else %}
-                <span class="mark" aria-hidden="true">{{ svc_initials(s.name) }}</span>
-                {% endif %}
-                {{ s.name }}
-                {% if s.monetization_types %}
-                <span class="mon">{{ monetization_label(s.monetization_types[0]) }}</span>
-                {% endif %}
-              </span>
-              {% endfor %}
-            </div>
-            <div class="fi-langs">
-                {% if finland_summary.audio_languages %}
-              <span class="lang-set">
-                <b>🎧 Audio</b>
-                {% for lang in finland_summary.audio_languages %}
-                <span class="badge {% if is_preferred_language(lang) %}hit{% endif %}">{{ language_name(lang) }}</span>
-                {% endfor %}
-              </span>
-              {% else %}
-              <span class="lang-set">
-                <b>🎧 Audio</b>
-                <span class="badge">Not reported</span>
-              </span>
-              {% endif %}
-              {% if finland_summary.subtitle_languages %}
-              <span class="lang-set">
-                <b>💬 Subs</b>
-                {% for lang in finland_summary.subtitle_languages %}
-                <span class="badge {% if is_preferred_language(lang) %}hit{% endif %}">{{ language_name(lang) }}</span>
-                {% endfor %}
-              </span>
-              {% else %}
-              <span class="lang-set">
-                <b>💬 Subs</b>
-                <span class="badge">Not reported</span>
-              </span>
-              {% endif %}
-            </div>
-          {% endif %}
-        </div>
-      </div>
-      {% endif %}
-
-      {# Filters #}
-      <details class="filter-panel" id="filter-panel">
-        <summary>
-          <span class="filter-summary-label">Filters</span>
-          <span class="filter-summary-values">
-            {% if audio_only %}Audio only: {% for lang in selected_audio_languages %}{{ language_name(lang) }}{{ ', ' if not loop.last }}{% else %}none selected{% endfor %}{% endif %}
-            {% if audio_only and subtitles_only %} · {% endif %}
-            {% if subtitles_only %}Subtitles only: {% for lang in selected_subtitle_languages %}{{ language_name(lang) }}{{ ', ' if not loop.last }}{% else %}none selected{% endfor %}{% endif %}
-            {% if not audio_only and not subtitles_only %}Preferred languages first · All languages shown{% endif %}
-            · {{ 'My services only' if only_owned else ('Selected services only' if services_only else 'Preferred services first') }}
-            · {{ 'All watch options' if selected_monetizations|length == monetization_options|length else (selected_monetizations|length|string + ' watch options') }}
-          </span>
-          <span class="filter-summary-action">Edit</span>
-        </summary>
-      <form class="filters" method="get" id="filters-form">
-        <input type="hidden" name="action" value="availability" />
-        <input type="hidden" name="filters_applied" value="1" />
-        <input type="hidden" name="title" value="{{ title_query }}" />
-        <input type="hidden" name="selected_title" value="{{ selected_title }}" />
-        <input type="hidden" name="selected_object_type" value="{{ selected_object_type or '' }}" />
-        <input type="hidden" name="selected_description" value="{{ selected_description or '' }}" />
-        <input type="hidden" name="selected_poster_url" value="{{ selected_poster_url or '' }}" />
-        <input type="hidden" name="selected_node_id" value="{{ selected_node_id }}" />
-
-        <div class="filters-row" role="group" aria-label="Watch options">
-          <span class="filter-label">Watch options</span>
-          <div class="pills">
-            {% for mt in monetization_options %}
-            <label class="pill checkbox-pill{% if mt in selected_monetizations %} on{% endif %}">
-              <input type="checkbox" name="monetizations" value="{{ mt }}" {% if mt in selected_monetizations %}checked{% endif %} />
-              {{ monetization_label(mt) }}
-            </label>
-            {% endfor %}
-          </div>
-        </div>
-
-        <p class="filter-explanation">Your choices move matching options first. Other audio and subtitle languages stay visible unless you turn on “Only these languages.” When both restrictions are on, the same offer must match both.</p>
-        <div class="filters-row" role="group" aria-label="Audio languages">
-          <span class="filter-label">Audio languages</span>
-          <div class="language-controls">
-            <div class="pills">
-            {% for lang in audio_language_options %}
-            <label class="pill lang checkbox-pill{% if lang in selected_audio_languages %} on{% endif %}">
-              <input type="checkbox" name="audio_languages" value="{{ lang }}" {% if lang in selected_audio_languages %}checked{% endif %} />
-              {{ language_name(lang) }}
-            </label>
-            {% endfor %}
-          </div>
-            <label class="pill checkbox-pill restriction-toggle{% if audio_only %} on{% endif %}"><input type="checkbox" name="audio_only" value="1" {% if audio_only %}checked{% endif %} />Only these audio languages</label>
-          </div>
-        </div>
-
-        <div class="filters-row" role="group" aria-label="Subtitles">
-          <span class="filter-label">Subtitles</span>
-          <div class="language-controls">
-            <div class="pills">
-            {% for lang in subtitle_language_options %}
-            <label class="pill lang checkbox-pill{% if lang in selected_subtitle_languages %} on{% endif %}">
-              <input type="checkbox" name="subtitle_languages" value="{{ lang }}" {% if lang in selected_subtitle_languages %}checked{% endif %} />
-              {{ language_name(lang) }}
-            </label>
-            {% endfor %}
-          </div>
-            <label class="pill checkbox-pill restriction-toggle{% if subtitles_only %} on{% endif %}"><input type="checkbox" name="subtitles_only" value="1" {% if subtitles_only %}checked{% endif %} />Only these subtitle languages</label>
-          </div>
-        </div>
-
-        <div class="filters-row" role="group" aria-label="Services">
-          <span class="filter-label">Services</span>
-          <div>
-            <label class="pill checkbox-pill{% if only_owned %} on{% endif %}"><input type="checkbox" name="only_owned" value="1" {% if only_owned %}checked{% endif %} />Only my services</label>
-            <details class="service-filter"><summary>Prioritize specific services</summary><div class="pills">
-            {% for service in service_options %}
-              <label class="pill checkbox-pill{% if service.name in selected_services %} on{% endif %}"><input type="checkbox" name="services" value="{{ service.name }}" {% if service.name in selected_services %}checked{% endif %} />{{ service.name }}</label>
-            {% endfor %}
-            </div>
-            <label class="pill checkbox-pill restriction-toggle{% if services_only %} on{% endif %}"><input type="checkbox" name="services_only" value="1" {% if services_only %}checked{% endif %} />Only selected services</label>
-            </details>
-          </div>
-        </div>
-        <div class="filter-actions">
-          <button type="button" class="apply-btn" id="filters-reset">Reset to my defaults</button>
-          <button type="button" id="filters-all">Show everything</button>
-          <button type="button" id="filters-save-defaults">Save these languages as defaults</button>
-          <button type="button" id="filters-retry">Retry filters</button>
-          <noscript><button type="submit" class="apply-btn">Apply filters</button></noscript>
-        </div>
-      </form>
-      </details>
-      <p id="filter-status" role="status" aria-live="polite"></p>
-
-      {# Ledger #}
-      {% if availability %}
-      <div class="ledger">
-        <div class="ledger-head">
-          <span>Service</span>
-          <span class="h-world">
-            Markets
-            <span class="legend">
-              <span class="lg-item"><span class="sw sw-fi"></span> Finland</span>
-              <span class="lg-item"><span class="sw sw-en"></span> EN audio + subs</span>
-              <span class="lg-item"><span class="sw sw-on"></span> Available</span>
-            </span>
-          </span>
-          <span class="h-count" style="text-align:right;">Reach</span>
-        </div>
-
-        {% for service, info in availability.items() %}
-        {% set in_fi = "FI" in info.countries %}
-        {% set on_set = info.countries|map('upper')|list %}
-        {% set audio_to_subs_by_country = {} %}
-        {% for c in info.by_country %}{% set _ = audio_to_subs_by_country.update({c.country: c}) %}{% endfor %}
-
-        <div class="ledger-row" data-service="{{ service }}">
-          <div class="svc-cell">
-            {% if info.icon_url %}
-            <img class="svc-logo-tile{% if in_fi %} accent{% endif %}" src="{{ info.icon_url }}" alt="{{ service }} logo" loading="lazy" />
-            {% else %}
-            <span class="svc-mark{% if in_fi %} accent{% endif %}" aria-hidden="true">{{ svc_initials(service) }}</span>
-            {% endif %}
-            <div style="min-width:0;">
-              <h4 class="svc-name" title="{{ service }}">{{ service }}</h4>
-              {% if service in preferences.get("services", []) %}<span class="owned-badge">My service</span>{% endif %}
-              {% if info.preferred_language_match %}<span class="owned-badge">Preferred languages</span>{% endif %}
-              <div class="svc-meta">
-                {% if info.monetization_types %}
-                <span class="mon">{{ monetization_label(info.monetization_types[0]) }}</span>
-                <span class="dot-sep"></span>
-                {% endif %}
-                {{ info.audio_languages|length }} audio
-                <span class="dot-sep"></span>
-                {{ info.subtitle_languages|length }} subs
-              </div>
-              {% if info.offer_types %}
-              <div class="svc-offers">
-                {% for t in info.offer_types %}
-                <span class="offer-badge">
-                  <b>{{ t.label }}</b>
-                  {% if t.prices %}
-                  <span class="offer-price">{{ t.prices[0] }}</span>
-                  {% endif %}
-                  {% if t.presentations %}
-                  <span class="offer-pres">{{ t.presentations[0] }}</span>
-                  {% endif %}
-                </span>
-                {% endfor %}
-              </div>
-              {% endif %}
-            </div>
-          </div>
-
-          <div>
-            <div class="world-strip">
-              {% for code in country_order %}
-                {% set c = audio_to_subs_by_country.get(code) %}
-                {% set is_on = c is not none %}
-                {% set is_fi = code == "FI" %}
-                {% set hl = c.highlight if c else "" %}
-                {% set en_pair = is_on and hl == "has-en-pair" and not is_fi %}
-                <span
-                  class="country-dot{% if is_on %} on{% endif %}{% if is_fi %} fi{% endif %}{% if is_fi and not is_on %} off{% endif %}{% if en_pair %} en-pair{% endif %}"
-                  data-tip="{{ country_names.get(code, code) }} · {{ code }} {{ '✓' if is_on else '—' }}{% if en_pair %} · EN/EN{% endif %}"
-                >{% if is_on or is_fi %}{{ country_flag(code) }}{% endif %}</span>
-              {% endfor %}
-            </div>
-          </div>
-
-          <div class="svc-count">
-            {{ info.countries|length }}
-            <span class="of">of {{ country_order|length }} mkts</span>
-          </div>
-
-          <details class="row-details">
-            <summary class="row-toggle">
-              <span class="arr" aria-hidden="true">▸</span>
-              <span class="row-toggle-label">Check language details</span>
-            </summary>
-            <div class="row-expand">
-              {% for c in info.by_country %}
-              {% set is_fi = c.country == "FI" %}
-              {% set hl = c.highlight %}
-              <div class="country-detail{% if is_fi %} fi{% endif %}{% if hl %} {{ hl }}{% endif %}">
-              {% if hl == "has-fi-subs" %}
-              <span class="cd-tag tag-fi" title="Finnish subtitles available">🇫🇮 FI subs</span>
-              {% elif hl == "has-en-pair" %}
-              <span class="cd-tag tag-en" title="English audio &amp; subtitles">EN ⇄ EN</span>
-              {% endif %}
-              <div class="ch">
-                <span class="fl">{{ country_flag(c.country) }}</span>
-                <span class="nm">{{ country_names.get(c.country, c.country) }}</span>
-                <span class="code">{{ c.country }}</span>
-              </div>
-              <div class="ll">🎧 Audio</div>
-              <div class="badges">
-                {% if c.audio_languages %}
-                  {% for lang in c.audio_languages %}
-                  <span class="lbadge {% if is_preferred_language(lang) %}hit{% endif %}">
-                    {{ language_name(lang) }}
-                  </span>
-                  {% endfor %}
-                {% else %}
-                  <span class="lbadge">Not reported</span>
-                {% endif %}
-              </div>
-              <div class="ll">💬 Subtitles</div>
-              <div class="badges">
-                {% if c.subtitle_languages %}
-                  {% for lang in c.subtitle_languages %}
-                  <span class="lbadge {% if lang|upper == 'FI' %}hit-fi{% elif is_preferred_language(lang) %}hit{% endif %}">
-                    {{ language_name(lang) }}
-                  </span>
-                  {% endfor %}
-                {% else %}
-                  <span class="lbadge">Not reported</span>
-                {% endif %}
-              </div>
-              </div>
-              {% endfor %}
-            </div>
-          </details>
-        </div>
-        {% endfor %}
-      </div>
-      {% else %}
-      <div class="ledger"><div class="empty">No streaming offers match these filters. Try “Reset to my defaults” or “Show everything” above. Your saved preferences will stay unchanged.</div></div>
-      {% endif %}
-    </section>
-    {% endif %}
-
-    <footer class="foot">
-      <span>No missä se nyt oli — data via JustWatch</span>
-      <span>Locale FI · EN · {{ country_order|length }} markets</span>
-    </footer>
+    <footer class="foot">Data from JustWatch, IMDb, OMDb, TMDB, Rotten Tomatoes, Wikidata and Wikimedia Commons</footer>
   </div>
 
-  <script src="{{ url_for('static', filename='app.js') }}?v=20261221f"></script>
+  <script src="{{ url_for('static', filename='country-guess.js') }}?v=20261222i"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=20261222i"></script>
 </body>
 </html>

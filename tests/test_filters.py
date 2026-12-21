@@ -23,6 +23,7 @@ class FiltersTest(unittest.TestCase):
         self.fetch = patch.object(module, 'fetch_offers', return_value=self.offers).start()
         patch.object(module, '_provider_data_for_country', return_value={'Netflix':'','Disney+':''}).start()
         patch.object(module, 'APP_PASSWORD', '').start()
+        patch.object(module, '_original_language', return_value=None).start()
         self.addCleanup(patch.stopall)
 
     def context(self, pairs=(), preferences=None):
@@ -122,6 +123,97 @@ class FiltersTest(unittest.TestCase):
         self.assertIn('Netflix', c['availability'])
         c = self.context([('services','Disney+'),('services_only','1')])
         self.assertEqual(list(c['availability']), ['Disney+'])
+
+    def test_language_matches_are_grouped_above_other_services(self):
+        self.offers['US'] = [offer('Disney+', subs=('EN',)), offer('Rental', 'RENT'), offer('German only', audio=('DE',), subs=('DE',))]
+        html = self.client.get('/?action=availability&selected_node_id=tm10&filters_applied=1&monetizations=FLATRATE&monetizations=RENT'
+                               '&audio_languages=EN&subtitle_languages=FI').get_data(as_text=True)
+        ledger = html[html.index('class="ledger"'):]
+        self.assertLess(ledger.index('Match my languages'), ledger.index('Other services'))
+        self.assertLess(ledger.index('data-service="Rental"'), ledger.index('data-service="Disney+"'))
+        self.assertLess(ledger.index('Match my languages'), ledger.index('Partly match my languages'))
+        self.assertLess(ledger.index('Partly match my languages'), ledger.index('data-service="Disney+"'))
+        self.assertLess(ledger.index('data-service="Disney+"'), ledger.index('Other services'))
+        self.assertLess(ledger.index('Other services'), ledger.index('data-service="German only"'))
+        rental = ledger[ledger.index('data-service="Rental"'):ledger.index('data-service="Disney+"')]
+        self.assertIn('Audio: ', rental); self.assertIn('Subtitles: ', rental)
+
+    def test_full_language_matches_rank_before_partial_ones(self):
+        self.offers['FI'] = [offer('Audio only', audio=('EN',), subs=('DE',)), offer('Both', audio=('EN',), subs=('FI',)),
+                             offer('Split', audio=('EN',), subs=('DE',)), offer('Split', audio=('DE',), subs=('FI',))]
+        c = self.context(preferences={'audio': ['EN'], 'subtitles': ['FI']})
+        self.assertEqual(list(c['availability'])[:1], ['Both'])
+        self.assertEqual([s['name'] for s in c['finland_summary']['services']][:1], ['Both'])
+        split = c['availability']['Split']
+        # Separate offers cannot combine into a full match.
+        self.assertEqual(split['preference_score'], module.MATCH_PARTIAL)
+        self.assertEqual(len(split['matched_audio']) + len(split['matched_subtitles']), 1)
+        both = c['availability']['Both']
+        self.assertEqual((both['matched_audio'], both['matched_subtitles']), (['EN'], ['FI']))
+
+    def test_regional_language_variants_match_the_language(self):
+        self.offers['FI'] = [offer('UK English', audio=('en-GB',), subs=('fi',)), offer('Brazilian', audio=('pt-BR',), subs=('fi',))]
+        c = self.context([('filters_applied','1'), ('monetizations','FLATRATE'), ('audio_languages','EN'), ('subtitle_languages','FI'), ('audio_only','1')])
+        self.assertIn('UK English', c['availability']); self.assertNotIn('Brazilian', c['availability'])
+        self.assertTrue(c['availability']['UK English']['preferred_language_match'])
+        self.assertIn('PT', c['audio_language_options'])
+
+    def test_original_audio_with_my_subtitles_beats_partial_match(self):
+        self.offers['FI'] = [offer('Dub without subs', audio=('EN',), subs=('DE',)), offer('Japanese + Finnish', audio=('JA',), subs=('FI',))]
+        with patch.object(module, '_original_language', return_value={'languages':['JA'],'source':'wikidata','countries':['JP']}):
+            c = self.context(preferences={'audio':['EN'],'subtitles':['FI']})
+        ranked = list(c['availability'])
+        self.assertLess(ranked.index('Japanese + Finnish'), ranked.index('Dub without subs'))
+        self.assertEqual(c['availability']['Japanese + Finnish']['original_audio'], ['JA'])
+        self.assertFalse(c['availability']['Japanese + Finnish']['preferred_language_match'])
+
+    def test_my_services_split_by_whether_languages_match(self):
+        self.offers['US'] = [offer('Disney+', subs=('EN',)), offer('Rental', 'RENT'), offer('German only', audio=('DE',), subs=('DE',)),
+                             offer('French only', audio=('FR',), subs=('FR',))]
+        with self.client.session_transaction() as session:
+            session['preferences'] = {'country': 'FI', 'audio': ['EN'], 'subtitles': ['FI'], 'services': ['Netflix', 'German only']}
+        html = self.client.get('/?action=availability&selected_node_id=tm10').get_data(as_text=True)
+        ledger = html[html.index('class="ledger"'):]
+        top = ledger.index('Match my preferences')
+        bottom = ledger.index('My services · only the service matches')
+        self.assertLess(top, ledger.index('data-service="Netflix"'))
+        self.assertLess(ledger.index('data-service="Netflix"'), ledger.index('Match my languages'))
+        self.assertLess(ledger.index('data-service="French only"'), bottom)  # Below "Other services".
+        self.assertLess(ledger.index('Other services'), ledger.index('data-service="French only"'))
+        self.assertLess(bottom, ledger.index('data-service="German only"'))
+        self.assertIn('data-service="Rental"', ledger)  # Nothing is hidden.
+
+    def test_unreported_languages_could_match(self):
+        self.offers['FI'] = [offer('Silent data', audio=(), subs=()), offer('German only', audio=('DE',), subs=('DE',))]
+        prefs = {'country':'FI','audio':['EN'],'subtitles':['FI']}
+        with patch.object(module, '_original_language', return_value={'languages':['EN'],'source':'country','countries':['US']}):
+            c = self.context(preferences=prefs)
+            self.client.post('/preferences', json=prefs)
+            html = self.client.get('/?action=availability&selected_node_id=tm10').get_data(as_text=True)
+        self.assertEqual(c['availability']['Silent data']['original_audio'], ['EN'])
+        self.assertEqual(c['finland_summary']['services'][0]['name'], 'Silent data')
+        self.assertIn('Could match', html)
+        self.assertIn('Probably English original', html)
+        self.assertIn('guessed from where it was made: United States', html)
+
+    def test_prices_belong_to_their_country(self):
+        def priced(kind, text, value):
+            o = offer('Store', kind); o.price_string, o.price_value = text, value
+            return o
+        self.offers['FI'] = [priced('RENT', '€10.00', 10.0), priced('RENT', '€3.99', 3.99)]
+        self.offers['CH'] = [priced('RENT', 'CHF 2.50', 2.5), offer('Store')]
+        c = self.context()
+        store = c['finland_summary']['services'][0]
+        self.assertEqual([(o['monetization_type'], o['price']) for o in store['offers']], [('RENT', '€3.99')])
+        swiss = next(x for x in c['availability']['Store']['by_country'] if x['country'] == 'CH')
+        self.assertEqual([o['price'] for o in swiss['offers']], ['', 'CHF 2.50'])
+
+    def test_finland_heading_distinguishes_filtered_from_unavailable(self):
+        self.offers['FI'] = []
+        base = '/?action=availability&selected_node_id=tm10'
+        self.assertIn('Not in Finland', self.client.get(base).get_data(as_text=True))
+        html = self.client.get(base + '&filters_applied=1&monetizations=FLATRATE&audio_languages=EN&audio_only=1').get_data(as_text=True)
+        self.assertIn('No matches in Finland', html)
 
     def test_preferred_language_options_listed_first(self):
         c = self.context(preferences={'audio':['PL'],'subtitles':['DE']})

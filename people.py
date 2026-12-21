@@ -1,0 +1,345 @@
+"""Bounded, cached public metadata lookups for credits and filmographies."""
+from collections import OrderedDict
+from threading import Lock
+import re
+import time
+import unicodedata
+from html import unescape
+from urllib.parse import quote, unquote, urlsplit
+import httpx
+
+JW_URL = 'https://apis.justwatch.com/graphql'
+WIKI_URL = 'https://query.wikidata.org/sparql'
+_CACHE = OrderedDict()
+_LOCK = Lock()
+ROLES = {'ACTOR': 'Actor', 'DIRECTOR': 'Director', 'WRITER': 'Writer'}
+TITLE_FIELDS = '''id objectType content(country:$country,language:en) {
+ title originalReleaseYear shortDescription posterUrl(profile:S718,format:JPG)
+ externalIds { imdbId } scoring { imdbScore }
+ ... on MovieOrShowContent { credits { name personId role characterName } }
+}'''
+
+
+class MetadataUnavailable(Exception):
+    pass
+
+
+def _cached(key, load):
+    with _LOCK:
+        hit = _CACHE.get(key)
+        if hit and hit[0] > time.time():
+            _CACHE.move_to_end(key)
+            if hit[1] is None: raise MetadataUnavailable('Metadata temporarily unavailable')
+            return hit[1]
+    try:
+        result = load()
+    except (httpx.HTTPError, ValueError, TypeError, KeyError) as error:
+        with _LOCK:
+            _CACHE[key] = (time.time() + 300, None)
+            while len(_CACHE) > 256: _CACHE.popitem(last=False)
+        raise MetadataUnavailable('Metadata temporarily unavailable') from error
+    with _LOCK:
+        _CACHE[key] = (time.time() + 86400, result)
+        _CACHE.move_to_end(key)
+        while len(_CACHE) > 256: _CACHE.popitem(last=False)
+    return result
+
+
+def _graphql(query, variables):
+    response = httpx.post(JW_URL, json={'query':query,'variables':variables},timeout=8)
+    response.raise_for_status()
+    data = response.json()
+    if data.get('errors') or not isinstance(data.get('data'),dict):
+        raise ValueError('Provider returned an error')
+    return data['data']
+
+
+def _sparql(query):
+    response = httpx.get(WIKI_URL, params={'format':'json','query':query},
+                         headers={'User-Agent':'Missaseoli/1.0 (https://missaseoli.bfr.fi)'},timeout=6)
+    response.raise_for_status()
+    return response.json()['results']['bindings']
+
+
+def _value(binding, key):
+    return binding.get(key,{}).get('value','')
+
+
+def _name_key(name):
+    return ' '.join(unicodedata.normalize('NFKC', name).casefold().split())
+
+
+def _photo_credits(files):
+    """Only use Commons photos with available author and license attribution."""
+    if not files: return {}
+    response = httpx.get('https://commons.wikimedia.org/w/api.php', params={
+        'action':'query', 'format':'json', 'prop':'imageinfo', 'iiprop':'extmetadata|url',
+        'iiurlwidth':320, 'titles':'|'.join('File:'+name for name in files[:40])},
+        headers={'User-Agent':'Missaseoli/1.0 (https://missaseoli.bfr.fi)'}, timeout=8)
+    response.raise_for_status()
+    result = {}
+    for page in response.json().get('query',{}).get('pages',{}).values():
+        info = next(iter(page.get('imageinfo',[])),{})
+        meta = info.get('extmetadata',{})
+        plain = lambda key: unescape(re.sub(r'<[^>]*>', '', meta.get(key,{}).get('value',''))).strip()[:500]
+        author, license_name = plain('Artist'), plain('LicenseShortName')
+        url = info.get('thumburl','')
+        license_url = meta.get('LicenseUrl',{}).get('value','')
+        if not author or not license_name or not url.startswith(('https://upload.wikimedia.org/', 'https://thumb.wikimedia.org/')):
+            continue
+        if not license_url.startswith('https://'): license_url = ''
+        filename = page.get('title','').removeprefix('File:')
+        result[filename] = {'photo':url, 'photo_author':author, 'photo_license':license_name,
+                            'photo_license_url':license_url,
+                            'photo_source':'https://commons.wikimedia.org/wiki/File:'+quote(filename)}
+    return result
+
+
+def cast_details(node_id):
+    credits = title_credits(node_id)
+    imdb_id = credits.get('imdb_id') or ''
+    if not re.fullmatch(r'tt[0-9]{7,12}', imdb_id): return []
+    def load():
+        # Anchor identities to the exact selected film, not a global name search.
+        identities = _sparql('''SELECT DISTINCT ?person WHERE {
+          ?work wdt:P345 "%s"; wdt:P161 ?person.
+        } LIMIT 80''' % imdb_id)
+        ids = sorted({_value(row,'person').rsplit('/',1)[-1] for row in identities
+                      if re.fullmatch(r'Q[0-9]{1,12}',_value(row,'person').rsplit('/',1)[-1])})
+        if not ids: return {}
+        # Explicit VALUES avoids a slow optional-join plan for the film lookup.
+        query = '''SELECT ?person ?personLabel ?image ?knownLabel ?knownImdb ?popularity WHERE {
+          VALUES ?person { %s }
+          ?person rdfs:label ?personLabel. FILTER(LANG(?personLabel) IN ("en","mul"))
+          OPTIONAL { ?person wdt:P18 ?image. }
+          OPTIONAL { ?person wdt:P800 ?known. ?known rdfs:label ?knownLabel.
+            FILTER NOT EXISTS { ?known wdt:P345 "%s". }
+            ?known wdt:P345 ?knownImdb.
+            FILTER(LANG(?knownLabel) IN ("en","mul"))
+            OPTIONAL { ?known wikibase:sitelinks ?popularity. }
+          }
+        } LIMIT 1000''' % (' '.join('wd:'+entity for entity in ids), imdb_id)
+        rows = _sparql(query)
+        candidates = {}
+        for row in rows:
+            entity = _value(row,'person').rsplit('/',1)[-1]
+            if not re.fullmatch(r'Q[0-9]{1,12}',entity): continue
+            person = candidates.setdefault(entity, {'names':set(),'file':'','works':{}})
+            person['names'].add(_name_key(_value(row,'personLabel')))
+            image = urlsplit(_value(row,'image'))
+            if image.hostname == 'commons.wikimedia.org' and image.path.startswith('/wiki/Special:FilePath/'):
+                filename = unquote(image.path.split('/wiki/Special:FilePath/',1)[1])
+                if not person['file']: person['file'] = filename
+            work = _value(row,'knownLabel')[:200]
+            work_imdb = _value(row,'knownImdb')
+            if work and re.fullmatch(r'tt[0-9]{7,12}',work_imdb) and work_imdb != imdb_id and not re.fullmatch(r'Q[0-9]+',work):
+                try: popularity = int(_value(row,'popularity') or 0)
+                except ValueError: popularity = 0
+                person['works'][work_imdb] = {'title':work,'popularity':popularity}
+        missing = [entity for entity,p in candidates.items() if not p['works']]
+        if missing:
+            fallback_query = '''SELECT ?person ?knownLabel ?knownImdb ?popularity WHERE {
+              VALUES ?person { %s }
+              ?known wdt:P161 ?person; wikibase:sitelinks ?popularity; rdfs:label ?knownLabel.
+              FILTER NOT EXISTS { ?known wdt:P345 "%s". }
+              ?known wdt:P345 ?knownImdb.
+              FILTER(LANG(?knownLabel) IN ("en","mul"))
+            } LIMIT 2000''' % (' '.join('wd:'+entity for entity in missing), imdb_id)
+            try:
+                fallback = _cached(('cast-known-fallback',imdb_id),lambda:_sparql(fallback_query))
+            except MetadataUnavailable:
+                fallback = []
+            for row in fallback:
+                person = candidates.get(_value(row,'person').rsplit('/',1)[-1])
+                work = _value(row,'knownLabel')[:200]
+                work_imdb = _value(row,'knownImdb')
+                if person is not None and work and re.fullmatch(r'tt[0-9]{7,12}',work_imdb) and work_imdb != imdb_id:
+                    try: person['works'][work_imdb] = {'title':work,'popularity':int(_value(row,'popularity') or 0)}
+                    except ValueError: pass
+        return candidates
+    candidates = _cached(('cast-details',imdb_id),load)
+    matches = []
+    for actor in credits['cast'][:40]:
+        found = [p for p in candidates.values() if _name_key(actor['name']) in p['names']]
+        if len(found) == 1:
+            person = found[0]
+            works = person['works']
+            known_id = sorted(works,key=lambda key:(-works[key]['popularity'],works[key]['title'],key))[0] if works else ''
+            known = works[known_id]['title'] if known_id else ''
+            matches.append({'id':actor['id'], 'known_for':known, 'known_for_imdb':known_id, 'file':person['file']})
+    files = sorted({p['file'] for p in matches if p['file']})
+    try:
+        photos = _cached(('cast-photos',imdb_id),lambda:_photo_credits(files)) if files else {}
+    except MetadataUnavailable:
+        photos = {}
+    return [dict(id=p['id'],known_for=p['known_for'],known_for_imdb=p['known_for_imdb'],**photos.get(p['file'],{})) for p in matches]
+
+
+def _person(credit, role):
+    person_id = str(credit.get('personId',''))
+    name = str(credit.get('name') or '').strip()
+    if not re.fullmatch(r'[0-9]{1,12}',person_id) or not name:
+        return None
+    return {'id':person_id,'name':name[:200], 'role':role,'source':'justwatch',
+            'character':str(credit.get('characterName') or '')[:200]}
+
+
+def _writers(imdb_id):
+    query = '''SELECT DISTINCT ?person ?personLabel WHERE {
+      ?work wdt:P345 "%s"; wdt:P58 ?person.
+      SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+    } LIMIT 20''' % imdb_id
+    rows = _cached(('writers',imdb_id),lambda:_sparql(query))
+    people = {}
+    for row in rows:
+        person_id = _value(row,'person').rsplit('/',1)[-1]
+        name = _value(row,'personLabel')
+        if re.fullmatch(r'Q[0-9]{1,12}',person_id) and name and name != person_id:
+            people[person_id] = {'id':person_id,'name':name[:200],'role':'WRITER','source':'wikidata','character':''}
+    return list(people.values())
+
+
+def title_credits(node_id):
+    if not re.fullmatch(r'(?:tm|ts)[0-9]{1,12}',node_id): raise ValueError('Invalid title')
+    def load():
+        query = '''query Credits($id:ID!,$country:Country!) {
+          node(id:$id) { ... on MovieOrShow { %s } }
+        }''' % TITLE_FIELDS
+        node = _graphql(query,{'id':node_id,'country':'US'})['node']
+        if not node or node.get('id') != node_id: raise ValueError('Title identity mismatch')
+        content = node.get('content') or {}
+        groups = {'ACTOR':{},'DIRECTOR':{},'WRITER':{}}
+        for credit in content.get('credits') or []:
+            role = credit.get('role')
+            if role in groups:
+                person = _person(credit,role)
+                if person:
+                    key = person['id']
+                    if key not in groups[role]: groups[role][key] = person
+        return {'title':content.get('title',''), 'is_series':node.get('objectType')=='SHOW',
+                'cast':list(groups['ACTOR'].values()),'directors':list(groups['DIRECTOR'].values()),
+                'writers':list(groups['WRITER'].values()),'imdb_id':(content.get('externalIds') or {}).get('imdbId')}
+    # Keep optional writer-service failures out of the cast/director cache.
+    result = dict(_cached(('credits',node_id),load))
+    result['writers_status'] = 'reported' if result['writers'] else 'not_reported'
+    imdb_id = result.get('imdb_id') or ''
+    if not result['writers'] and isinstance(imdb_id,str) and re.fullmatch(r'tt[0-9]{7,12}',imdb_id):
+        try:
+            result['writers'] = _writers(imdb_id)
+            result['writers_status'] = 'reported' if result['writers'] else 'not_reported'
+        except MetadataUnavailable:
+            result['writers_status'] = 'unavailable'
+    return result
+
+
+def _title_card(node, credits):
+    content = node.get('content') or {}
+    node_id = node.get('id','')
+    if not re.fullmatch(r'(?:tm|ts)[0-9]{1,12}',node_id): return None
+    poster = content.get('posterUrl') or ''
+    if poster.startswith('/poster/'):
+        poster = 'https://images.justwatch.com'+poster
+    elif not poster.startswith('https://images.justwatch.com/'):
+        poster = ''
+    return {'node_id':node_id,'title':content.get('title') or 'Untitled',
+            'year':content.get('originalReleaseYear') or '', 'type':node.get('objectType',''),
+            'description':content.get('shortDescription') or '', 'poster':poster,
+            'roles':list(dict.fromkeys(ROLES.get(c.get('role'),c.get('role','')) for c in credits)),
+            'character':next((c.get('characterName') for c in credits if c.get('characterName')),''),
+            'imdb_id':(content.get('externalIds') or {}).get('imdbId','')}
+
+
+def person_titles(person_id, source, role, page=0, exclude=''):
+    if role not in ROLES or not 0 <= page <= 20: raise ValueError('Invalid filmography request')
+    if source == 'justwatch':
+        if not re.fullmatch(r'[0-9]{1,12}',person_id): raise ValueError('Invalid person')
+        def load():
+            query = '''query Filmography($country:Country!,$person:ID!,$offset:Int!) {
+              popularTitles(country:$country,first:18,offset:$offset,filter:{personId:$person}) {
+                pageInfo { hasNextPage } edges { node { %s } }
+              }
+            }''' % TITLE_FIELDS
+            data = _graphql(query,{'country':'US','person':'tp'+person_id,'offset':page*18})['popularTitles']
+            results = [];name = ''
+            for edge in data.get('edges',[]):
+                node = edge.get('node') or {}
+                credits = [c for c in (node.get('content') or {}).get('credits') or []
+                           if str(c.get('personId'))==person_id]
+                if not credits: continue
+                name = name or credits[0].get('name','')
+                matching = [c for c in credits if c.get('role')==role]
+                if not matching: continue
+                card = _title_card(node,matching)
+                if card: results.append(card)
+            return {'name':name,'titles':results,'has_next':data.get('pageInfo',{}).get('hasNextPage',False)}
+    elif source == 'wikidata' and role == 'WRITER':
+        if not re.fullmatch(r'Q[0-9]{1,12}',person_id): raise ValueError('Invalid person')
+        def load():
+            query = '''SELECT ?work ?workLabel ?kind ?imdbId ?released WHERE {
+              { SELECT ?work ?kind (SAMPLE(?imdb) AS ?imdbId) (MIN(?date) AS ?released) WHERE {
+                  VALUES ?kind { wd:Q11424 wd:Q5398426 }
+                  ?work wdt:P58 wd:%s; wdt:P345 ?imdb; wdt:P31/wdt:P279* ?kind.
+                  OPTIONAL { ?work wdt:P577 ?date. }
+                } GROUP BY ?work ?kind ORDER BY DESC(?released) ?work LIMIT 13 OFFSET %d
+              }
+              SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+            } ORDER BY DESC(?released) ?work''' % (person_id,page*12)
+            rows = _sparql(query)
+            titles = [];seen = set()
+            for row in rows[:12]:
+                imdb_id = _value(row,'imdbId')
+                if not re.fullmatch(r'tt[0-9]{7,12}',imdb_id) or imdb_id in seen: continue
+                seen.add(imdb_id)
+                titles.append({'imdb_id':imdb_id,'node_id':'','title':_value(row,'workLabel'),
+                               'year':_value(row,'released')[:4],
+                               'type':'MOVIE' if _value(row,'kind').endswith('/Q11424') else 'SHOW',
+                               'poster':'','description':'','roles':['Writer'],'character':''})
+            return {'name':'','titles':titles,'has_next':len(rows)>12}
+    else:
+        raise ValueError('Invalid person source')
+    result = dict(_cached(('person',source,person_id,role,page),load))
+    result['titles'] = list({t['node_id'] or t['imdb_id']:t for t in result['titles']
+                             if t['node_id']!=exclude and t['imdb_id']!=exclude}.values())
+    return result
+
+
+# Production countries with one clear film language. Bilingual or multilingual
+# countries (Canada, Switzerland, Belgium, India, …) are left out on purpose.
+COUNTRY_LANGUAGES = {
+    'US': 'EN', 'GB': 'EN', 'IE': 'EN', 'AU': 'EN', 'NZ': 'EN',
+    'JP': 'JA', 'KR': 'KO', 'CN': 'ZH', 'TW': 'ZH', 'TH': 'TH', 'ID': 'ID', 'VN': 'VI', 'PH': 'TL',
+    'FR': 'FR', 'DE': 'DE', 'AT': 'DE', 'IT': 'IT', 'ES': 'ES', 'PT': 'PT', 'NL': 'NL',
+    'SE': 'SV', 'NO': 'NO', 'DK': 'DA', 'IS': 'IS', 'EE': 'ET', 'LV': 'LV', 'LT': 'LT',
+    'PL': 'PL', 'CZ': 'CS', 'SK': 'SK', 'HU': 'HU', 'RO': 'RO', 'BG': 'BG', 'GR': 'EL',
+    'TR': 'TR', 'RU': 'RU', 'UA': 'UK', 'IL': 'HE', 'IR': 'FA',
+    'MX': 'ES', 'AR': 'ES', 'CL': 'ES', 'CO': 'ES', 'PE': 'ES', 'BR': 'PT',
+}
+ORIGIN_QUERY = '''query Origin($id:ID!) { node(id:$id) {
+  ... on Movie { content(country:US,language:en) { productionCountries externalIds { imdbId } } }
+  ... on Show { content(country:US,language:en) { productionCountries externalIds { imdbId } } }
+} }'''
+
+
+def original_language(node_id):
+    """Original language of a title: Wikidata first, else a guess from where it was made.
+
+    Returns {'languages': [...], 'source': 'wikidata' | 'country' | '', 'countries': [...]}.
+    """
+    if not re.fullmatch(r'(?:tm|ts)[0-9]{1,12}', node_id or ''): raise ValueError('Invalid title')
+    def load_title():
+        content = (_graphql(ORIGIN_QUERY, {'id': node_id}).get('node') or {}).get('content') or {}
+        return {'countries': [c.upper() for c in content.get('productionCountries') or [] if isinstance(c, str) and len(c) == 2],
+                'imdb_id': (content.get('externalIds') or {}).get('imdbId') or ''}
+    title = _cached(('origin-title', node_id), load_title)
+    imdb_id = title['imdb_id']
+    if re.fullmatch(r'tt[0-9]{7,12}', imdb_id):
+        query = f'SELECT DISTINCT ?code WHERE {{ ?work wdt:P345 "{imdb_id}"; wdt:P364/wdt:P218 ?code }}'
+        try:
+            rows = _cached(('origin-wikidata', imdb_id), lambda: _sparql(query))
+        except MetadataUnavailable:
+            rows = []
+        languages = sorted({_value(r, 'code').upper() for r in rows if re.fullmatch(r'[a-z]{2}', _value(r, 'code'))})
+        if languages:
+            return {'languages': languages, 'source': 'wikidata', 'countries': title['countries']}
+    guessed = sorted({COUNTRY_LANGUAGES[c] for c in title['countries'] if c in COUNTRY_LANGUAGES})
+    return {'languages': guessed, 'source': 'country' if guessed else '', 'countries': title['countries']}

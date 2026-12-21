@@ -8,16 +8,20 @@ Statuses: **Backlog → Ready → In progress → Review → Done**.
 
 | ID | Priority | Feature | Status |
 | --- | --- | --- | --- |
-| MSNO-01 | P1 | Set, remember, and prioritize my streaming services | Review — implemented locally |
-| MSNO-02 | P1 | Make audio and subtitle information easier to understand | In progress — readable names and filter semantics implemented |
-| MSNO-03 | P2 | Show IMDb and Rotten Tomatoes scores | Review — implemented locally via JustWatch |
-| MSNO-04 | P1 | Make the mobile header artwork visible | Review — implemented locally, not deployed |
-| MSNO-05 | P1 | Fix filter behavior and make toggled states obvious | Review — implemented locally |
-| MSNO-06 | P1 | Set and remember default audio and subtitle languages | Review — implemented locally |
-| MSNO-07 | P2 | Show cast, writers, directors, and more from each person | Backlog |
+| MSNO-01 | P1 | Set, remember, and prioritize my streaming services | Done — deployed |
+| MSNO-02 | P1 | Make audio and subtitle information easier to understand | Review — language matching and original language implemented locally (see MSNO-12) |
+| MSNO-03 | P2 | Show IMDb and Rotten Tomatoes scores | Done — deployed via JustWatch |
+| MSNO-04 | P1 | Make the mobile header artwork visible | Done — deployed |
+| MSNO-05 | P1 | Fix filter behavior and make toggled states obvious | Done — deployed |
+| MSNO-06 | P1 | Set and remember default audio and subtitle languages | Done — deployed |
+| MSNO-07 | P2 | Show cast, writers, directors, and more from each person | Review — implemented locally |
 | MSNO-08 | P2 | Discover similar movies | Backlog |
+| MSNO-09 | P2 | Named preference profiles loaded from a URL path | Backlog — plan later |
+| MSNO-10 | P2 | Add to Home Screen / install PWA action | Review — implemented locally; needs a real iPhone install test |
+| MSNO-11 | P2 | Actor profile with larger portrait and overview | Backlog |
+| MSNO-12 | P1 | Simplify the interface, phone first | Review — implemented locally, previewed on phone width |
 
-Suggested order: release the mobile header adjustment, fix filter behavior (MSNO-05), then deliver the language UI and remembered defaults together (MSNO-02 and MSNO-06), followed by MSNO-01 and MSNO-03. Design MSNO-02, MSNO-05, and MSNO-06 together so language and offer-type controls behave consistently. Ratings-provider research can start independently of the UI work.
+Next: check MSNO-12 and MSNO-02 on the installed iPhone app, deploy them with MSNO-07, then implement MSNO-08. Language-detail polish remains in MSNO-02. Named profiles (MSNO-09) are reserved for later planning.
 
 ## Implementation notes — first batch
 
@@ -30,7 +34,7 @@ Suggested order: release the mobile header adjustment, fix filter behavior (MSNO
 - Old remembered service filters can be explicitly imported for review, rather than silently converted into owned subscriptions.
 - Mobile title sits below the artwork. PWA cache version is updated and same-origin assets now refresh online with offline fallback.
 - Validation: 20 backend behavior tests; browser checks with live HAPPY! data for preference persistence, automatic filtering, zero matches, explicit empty watch options, and reset. Layout checked at 402px without header overlap or horizontal overflow. Installed iPhone PWA and slow/offline network behavior still need user-device verification.
-- Ratings integration remains in the backlog. This batch is local and has not been deployed.
+- Preferences, filters, header and compact-preferences corrections are deployed. Ratings and their stronger styling were deployed separately as `dd94b64` and verified live on 21 December 2026.
 
 ## MSNO-01 — Set, remember, and prioritize my streaming services
 
@@ -107,7 +111,7 @@ Current behavior: the UI uses language codes, flags, counts, colored badges, and
 
 ## MSNO-03 — IMDb and Rotten Tomatoes scores
 
-**Implementation:** IMDb score and vote count, and Rotten Tomatoes critics' score, are now implemented locally using existing JustWatch metadata. No extra credentials, subscriptions, or dependencies. Exact node IDs prevent ambiguous title matches; a bounded 24-hour cache reuses search data, with asynchronous lookup for direct title links and graceful missing/error states. IMDb links to its exact title page; Rotten Tomatoes attribution links to the known JustWatch source listing rather than guessing a Rotten Tomatoes slug. Audience scores remain unavailable from this source. See [docs/RATINGS.md](docs/RATINGS.md). Validation: 34 backend tests plus live movie/series/missing-score checks and a 375px browser check. Not deployed yet.
+**Implementation:** IMDb score and vote count, and Rotten Tomatoes critics' score, are deployed using existing JustWatch metadata. No extra credentials, subscriptions, or dependencies. Exact node IDs prevent ambiguous title matches; a bounded 24-hour cache reuses search data, with asynchronous lookup for direct title links and graceful missing/error states. IMDb links to its exact title page; Rotten Tomatoes attribution links to the known JustWatch source listing rather than guessing a Rotten Tomatoes slug. Audience scores remain unavailable from this source. See [docs/RATINGS.md](docs/RATINGS.md). Validation: 34 backend tests plus local movie/series/missing-score and 375px browser checks. Deployed as `dd94b64`; movie and series rating endpoints and all changed assets verified live.
 
 **Goal:** See useful rating information beside a title without leaving the app.
 
@@ -141,11 +145,11 @@ Current behavior: the UI uses language codes, flags, counts, colored badges, and
 
 **Goal:** Keep Rick visible instead of covering the illustration with the title on iPhone.
 
-Implemented locally: below 600px, the title sits under the artwork; desktop retains the overlay. PWA cache version is bumped so the updated CSS can be fetched after deployment.
+Deployed: below 600px, the title sits under the artwork; desktop retains the overlay. PWA cache version is bumped so the updated CSS can be fetched after deployment.
 
 Validation: homepage renders; checked 375px and 402px viewport widths for title/artwork overlap and horizontal overflow. Desktop structure checked at 1452px.
 
-Remaining: review the appearance, deploy, and confirm the installed iPhone PWA picks up the new layout.
+Deployed and followed by a smaller Preferences control. Continue user-device verification in the installed iPhone PWA.
 
 ## MSNO-05 — Fix filtering and make toggle states obvious
 
@@ -230,6 +234,8 @@ Implemented locally: the Filters panel starts as a single expandable summary row
 
 ## MSNO-07 — Cast, crew, and “More from this person”
 
+**Implementation:** Compact credit rows, expandable additional cast, actor/director filmographies, and optional writer enrichment/filmography are ready locally. JustWatch supplies stable cast/director IDs; Wikidata supplies screenwriters by exact IMDb ID. Writer coverage can be incomplete or temporarily unavailable and is labeled accordingly. Related-title navigation preserves the original title and filters, with exact IMDb resolution where needed. No new account or paid API required. Actor portraits and compact known-for labels are also implemented, with Wikimedia image attribution and safe fallbacks. Validation: 59 tests and live/mobile navigation checks. See [docs/PEOPLE.md](docs/PEOPLE.md). Not deployed yet.
+
 **Goal:** After selecting a movie, see its main actors, writers, and directors in the title-information panel, then discover more of their work.
 
 ### Proposed first version
@@ -237,6 +243,7 @@ Implemented locally: the Filters panel starts as a single expandable summary row
 - Add compact, clearly labeled Cast, Writers, and Directors rows to the selected-title panel. Show the main actors first; expand to see additional credits rather than making the panel dominate the mobile screen.
 - Make person names actionable. Selecting a person opens “More from [name]” with their other titles and the relevant role, such as actor, writer, or director.
 - For cast, show character names when provided. Deduplicate people with multiple credits without losing their roles.
+- Add small face portraits and a muted known-for title in parentheses after actors' names. Keep the mobile layout compact; missing images or known-for data must leave names and navigation usable. Include image attribution. Exclude the selected title from known-for labels; use another work or omit the label.
 - Display related-title cards with title, year, movie/series type, and poster when available. Selecting a card opens that exact title's normal availability view.
 - Preserve the current title, search, scroll position, and preferences when returning from a person or related title.
 - Keep credits and filmography loading independent of streaming availability; missing credits or provider failures must not block watching options.
@@ -286,4 +293,59 @@ Implemented locally: the Filters panel starts as a single expandable summary row
 - Availability indicators distinguish confirmed matches on owned services from recommendations whose availability has not been checked.
 - Mobile results stay compact, and back navigation returns to the original title without losing preferences or filter state.
 
-Suggested sequence: complete the ratings rollout, research reusable title/person metadata, implement MSNO-07, then MSNO-08. Reuse identity mapping and compact related-title cards across both features.
+Suggested sequence: review/deploy MSNO-07, then implement MSNO-08 using the related-title cards and identity mapping already built.
+
+## MSNO-09 — Named preference profiles
+
+**User request:** A small username/name box, with no additional login or account flow. Save preferences under that name and automatically load the profile when its name is included in the URL path. Backlog only for now; plan the details later.
+
+### Intended behavior
+
+- Enter a name in a small, secondary control rather than a large onboarding panel.
+- Save service, audio/subtitle, and country preferences under the chosen name.
+- A profile URL, for example `/u/roni`, automatically loads that person's saved preferences. The exact path format is to be decided.
+- Continue using the same profile when searching, opening titles, and browsing cast/filmographies.
+- No separate registration, password, or sign-in process for these profiles.
+
+### Questions for later planning
+
+- Choose persistent shared storage: current preferences live only in the browser/PWA's signed cookie, so named URLs alone cannot load preferences on another device.
+- Decide naming rules, reserved paths, duplicate names, renaming, and what happens when a profile does not exist.
+- Define when changes are saved, how anonymous device preferences become a named profile, and how to switch back to device-only preferences.
+- Decide how to handle concurrent edits and overwrites. A name in a URL is not proof of identity; define who may view or change a profile without introducing an unwanted login flow.
+- Define which preferences belong to the profile versus temporary per-title filters, and how a profile URL can be shared or bookmarked.
+
+## MSNO-10 — Add to Home Screen
+
+**User request:** A small “Add to Home Screen” button for the PWA.
+
+- Provide a compact install action without making it the centerpiece of the search page.
+- Use a native install prompt where the browser supports one; otherwise show short instructions appropriate to the browser, including iPhone guidance.
+- Hide the action when the app is already running as an installed PWA.
+- Plan and verify current browser support when implementing. Backlog only for now.
+
+## MSNO-11 — Actor profile overview
+
+**User request:** When selecting an actor, show a larger image and an overview of the actor on the next page, in addition to their movies.
+
+- Extend the existing person/filmography page with a larger portrait and a short biography above the movie list.
+- Preserve the selected actor's exact identity, photo attribution, filmography, and navigation back to the original title.
+- Keep the profile header compact on mobile, with longer biography text expandable if needed.
+- Missing portrait or biography data must not prevent browsing the actor's movies. Check source coverage and attribution during planning.
+- Backlog only; implement separately from the compact cast portraits.
+
+## MSNO-12 — Simplify the interface, phone first
+
+**Goal:** Answer “can I watch this here, on my services, in my languages?” first, with less technical-looking detail.
+
+Implemented locally (22 December 2026):
+
+- Answer card “Watch in Finland” first: each service with its Finnish offer types and lowest Finnish price, and which of my languages matched. Prices are per country; they are never mixed across currencies.
+- The 49-country grid on every service is replaced by one row (“Rent, Buy · 38 countries”) that expands to each country's price and languages.
+- Services are grouped: my services; match my languages; partly match; could match (languages not reported in my country); other services. Long groups are shortened.
+- Language matches show as “Audio: flag · Subtitles: flag”, decided from a single offer, so separate offers cannot combine into a false match.
+- Original language from Wikidata (by IMDb ID), else guessed from a single-language production country, and labelled with its source. Original audio with my subtitles counts as a match (anime with Finnish subtitles). English-speaking production countries count as English. Regional variants (en-GB) count as their language.
+- Removed decorative metadata, monospaced capital labels and the yellow toggles. Search results are a simple list; cast is a swipeable strip; filters fold long language lists and use switches for “Only” restrictions; preferences open full screen on phones.
+- Header picture: whole on the home page, a strip after searching.
+
+Still to do: check on the installed iPhone app; decide whether English should show the 🇺🇸 or 🇬🇧 flag; decide whether the answer card should follow the saved country instead of always Finland. Options: keep Finland; follow the saved country everywhere (recommended); or saved country plus a quick country switch on the answer card. Separately, suggest the country from the browser time zone (no prompt, nothing sent anywhere) instead of the browser language, which suggests the United States for en-US browsers.

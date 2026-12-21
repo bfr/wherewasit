@@ -1,15 +1,19 @@
 {
-  "name": "No missä se nyt oli? — streaming availability ledger",
+  "name": "No missä se nyt oli?",
   "short_name": "No missä se nyt oli",
-  "description": "Search a film or series and see where it's streaming, by service and country, with audio + subtitle detail.",
+  "description": "Find where a film or series is streaming, in your languages and on your services.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#fbfbfa",
-  "theme_color": "#2a5d8f",
+  "background_color": "#0f131b",
+  "theme_color": "#0f131b",
   "lang": "fi-FI",
-  "categories": ["entertainment", "utilities", "productivity"],
+  "categories": [
+    "entertainment",
+    "utilities",
+    "productivity"
+  ],
   "icons": [
     {
       "src": "/static/icons/icon-192.png",
