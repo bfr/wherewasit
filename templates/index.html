@@ -21,8 +21,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@400;600;700&family=Spectral:wght@400;500;600&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=JetBrains+Mono:wght@400;500&display=swap" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" />
-  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}?v=20260514k" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}?v=20261221c" />
 </head>
 <body>
   <div id="loading-overlay" class="loading-overlay" aria-live="polite" hidden>
@@ -36,10 +35,12 @@
 
     {# ── Masthead ────────────────────────────────────────────────────── #}
     <header class="masthead">
-      <div
-        class="masthead-art"
-        style="background-image:url('{{ url_for('static', filename='banner.png') }}');"
-      >
+      <div class="masthead-hero">
+        <div
+          class="masthead-art"
+          style="background-image:url('{{ url_for('static', filename='banner.png') }}');"
+          aria-hidden="true"
+        ></div>
         <h1 class="masthead-title">No missä se nyt oli?</h1>
       </div>
       <div class="masthead-meta">
@@ -48,6 +49,8 @@
         <div>{{ country_order|length }} markets tracked</div>
       </div>
     </header>
+
+    {% include "preferences.html" %}
 
     {# ── Search ──────────────────────────────────────────────────────── #}
     <form class="search" method="get" autocomplete="off">
@@ -158,7 +161,7 @@
         <div class="fi-mark">
           <span class="fi-flag" aria-hidden="true">🇫🇮</span>
           <div>
-            <div class="lbl">In Finland — Suomessa</div>
+            <div class="lbl">In Finland · matching your filters</div>
             <div class="head">
               {% if fi_count == 0 %}— ei näy{% else %}{{ fi_count }} {{ "service" if fi_count == 1 else "services" }}{% endif %}
             </div>
@@ -166,7 +169,7 @@
         </div>
         <div class="fi-body">
           {% if fi_count == 0 %}
-            <p class="fi-status">Not currently available on <em>any tracked service</em> in Finland.</p>
+            <p class="fi-status">No offers in Finland match your current filters.</p>
           {% else %}
             <p class="fi-status">
               Available on
@@ -196,26 +199,26 @@
               <span class="lang-set">
                 <b>🎧 Audio</b>
                 {% for lang in finland_summary.audio_languages %}
-                <span class="badge {% if is_preferred_language(lang) %}hit{% endif %}">{{ language_flag(lang) }} {{ lang }}</span>
+                <span class="badge {% if is_preferred_language(lang) %}hit{% endif %}">{{ language_name(lang) }}</span>
                 {% endfor %}
               </span>
               {% else %}
               <span class="lang-set">
                 <b>🎧 Audio</b>
-                <span class="badge">Unknown</span>
+                <span class="badge">Not reported</span>
               </span>
               {% endif %}
               {% if finland_summary.subtitle_languages %}
               <span class="lang-set">
                 <b>💬 Subs</b>
                 {% for lang in finland_summary.subtitle_languages %}
-                <span class="badge {% if is_preferred_language(lang) %}hit{% endif %}">{{ language_flag(lang) }} {{ lang }}</span>
+                <span class="badge {% if is_preferred_language(lang) %}hit{% endif %}">{{ language_name(lang) }}</span>
                 {% endfor %}
               </span>
               {% else %}
               <span class="lang-set">
                 <b>💬 Subs</b>
-                <span class="badge">Unknown</span>
+                <span class="badge">Not reported</span>
               </span>
               {% endif %}
             </div>
@@ -225,8 +228,22 @@
       {% endif %}
 
       {# Filters #}
+      <details class="filter-panel" id="filter-panel">
+        <summary>
+          <span class="filter-summary-label">Filters</span>
+          <span class="filter-summary-values">
+            {% if audio_only %}Audio only: {% for lang in selected_audio_languages %}{{ language_name(lang) }}{{ ', ' if not loop.last }}{% else %}none selected{% endfor %}{% endif %}
+            {% if audio_only and subtitles_only %} · {% endif %}
+            {% if subtitles_only %}Subtitles only: {% for lang in selected_subtitle_languages %}{{ language_name(lang) }}{{ ', ' if not loop.last }}{% else %}none selected{% endfor %}{% endif %}
+            {% if not audio_only and not subtitles_only %}Preferred languages first · All languages shown{% endif %}
+            · {{ 'My services only' if only_owned else ('Selected services only' if services_only else 'Preferred services first') }}
+            · {{ 'All watch options' if selected_monetizations|length == monetization_options|length else (selected_monetizations|length|string + ' watch options') }}
+          </span>
+          <span class="filter-summary-action">Edit</span>
+        </summary>
       <form class="filters" method="get" id="filters-form">
         <input type="hidden" name="action" value="availability" />
+        <input type="hidden" name="filters_applied" value="1" />
         <input type="hidden" name="title" value="{{ title_query }}" />
         <input type="hidden" name="selected_title" value="{{ selected_title }}" />
         <input type="hidden" name="selected_object_type" value="{{ selected_object_type or '' }}" />
@@ -234,66 +251,72 @@
         <input type="hidden" name="selected_poster_url" value="{{ selected_poster_url or '' }}" />
         <input type="hidden" name="selected_node_id" value="{{ selected_node_id }}" />
 
-        <div class="filters-row">
-          <span class="filter-label">Monetization</span>
+        <div class="filters-row" role="group" aria-label="Watch options">
+          <span class="filter-label">Watch options</span>
           <div class="pills">
             {% for mt in monetization_options %}
             <label class="pill checkbox-pill{% if mt in selected_monetizations %} on{% endif %}">
-              <input type="checkbox" name="monetizations" value="{{ mt }}" {% if mt in selected_monetizations %}checked{% endif %} hidden />
-              <span class="ico">●</span> {{ monetization_label(mt) }}
+              <input type="checkbox" name="monetizations" value="{{ mt }}" {% if mt in selected_monetizations %}checked{% endif %} />
+              {{ monetization_label(mt) }}
             </label>
             {% endfor %}
           </div>
         </div>
 
-        <div class="filters-row">
+        <p class="filter-explanation">Your choices move matching options first. Other audio and subtitle languages stay visible unless you turn on “Only these languages.” When both restrictions are on, the same offer must match both.</p>
+        <div class="filters-row" role="group" aria-label="Audio languages">
           <span class="filter-label">Audio languages</span>
-          <div class="pills">
+          <div class="language-controls">
+            <div class="pills">
             {% for lang in audio_language_options %}
             <label class="pill lang checkbox-pill{% if lang in selected_audio_languages %} on{% endif %}">
-              <input type="checkbox" name="audio_languages" value="{{ lang }}" {% if lang in selected_audio_languages %}checked{% endif %} hidden />
-              <span class="flag">{{ language_flag(lang) }}</span> {{ lang }}
+              <input type="checkbox" name="audio_languages" value="{{ lang }}" {% if lang in selected_audio_languages %}checked{% endif %} />
+              {{ language_name(lang) }}
             </label>
             {% endfor %}
           </div>
+            <label class="pill checkbox-pill restriction-toggle{% if audio_only %} on{% endif %}"><input type="checkbox" name="audio_only" value="1" {% if audio_only %}checked{% endif %} />Only these audio languages</label>
+          </div>
         </div>
 
-        <div class="filters-row">
+        <div class="filters-row" role="group" aria-label="Subtitles">
           <span class="filter-label">Subtitles</span>
-          <div class="pills">
+          <div class="language-controls">
+            <div class="pills">
             {% for lang in subtitle_language_options %}
             <label class="pill lang checkbox-pill{% if lang in selected_subtitle_languages %} on{% endif %}">
-              <input type="checkbox" name="subtitle_languages" value="{{ lang }}" {% if lang in selected_subtitle_languages %}checked{% endif %} hidden />
-              <span class="flag">{{ language_flag(lang) }}</span> {{ lang }}
+              <input type="checkbox" name="subtitle_languages" value="{{ lang }}" {% if lang in selected_subtitle_languages %}checked{% endif %} />
+              {{ language_name(lang) }}
             </label>
             {% endfor %}
           </div>
-        </div>
-
-        <div class="filters-row">
-          <span class="filter-label">Services</span>
-          <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;width:100%;">
-            <select id="services-select" name="services" multiple style="flex:1;min-width:240px;">
-              {% for service in service_options %}
-              <option
-                value="{{ service.name }}"
-                data-available="{{ 1 if service.available else 0 }}"
-                data-icon="{{ service.icon_url }}"
-                {% if service.name in selected_services %}selected{% endif %}
-              >
-                {{ service.name }}
-              </option>
-              {% endfor %}
-            </select>
-            <button type="button" id="services-clear" class="filter-clear">Clear remembered</button>
+            <label class="pill checkbox-pill restriction-toggle{% if subtitles_only %} on{% endif %}"><input type="checkbox" name="subtitles_only" value="1" {% if subtitles_only %}checked{% endif %} />Only these subtitle languages</label>
           </div>
         </div>
 
-        <div style="display:flex;gap:12px;align-items:center;justify-content:flex-end;">
-          <button type="reset" class="filter-clear" id="filters-reset">Reset filters</button>
-          <button type="submit" class="apply-btn">Apply filters</button>
+        <div class="filters-row" role="group" aria-label="Services">
+          <span class="filter-label">Services</span>
+          <div>
+            <label class="pill checkbox-pill{% if only_owned %} on{% endif %}"><input type="checkbox" name="only_owned" value="1" {% if only_owned %}checked{% endif %} />Only my services</label>
+            <details class="service-filter"><summary>Prioritize specific services</summary><div class="pills">
+            {% for service in service_options %}
+              <label class="pill checkbox-pill{% if service.name in selected_services %} on{% endif %}"><input type="checkbox" name="services" value="{{ service.name }}" {% if service.name in selected_services %}checked{% endif %} />{{ service.name }}</label>
+            {% endfor %}
+            </div>
+            <label class="pill checkbox-pill restriction-toggle{% if services_only %} on{% endif %}"><input type="checkbox" name="services_only" value="1" {% if services_only %}checked{% endif %} />Only selected services</label>
+            </details>
+          </div>
+        </div>
+        <div class="filter-actions">
+          <button type="button" class="apply-btn" id="filters-reset">Reset to my defaults</button>
+          <button type="button" id="filters-all">Show everything</button>
+          <button type="button" id="filters-save-defaults">Save these languages as defaults</button>
+          <button type="button" id="filters-retry">Retry filters</button>
+          <noscript><button type="submit" class="apply-btn">Apply filters</button></noscript>
         </div>
       </form>
+      </details>
+      <p id="filter-status" role="status" aria-live="polite"></p>
 
       {# Ledger #}
       {% if availability %}
@@ -326,6 +349,8 @@
             {% endif %}
             <div style="min-width:0;">
               <h4 class="svc-name" title="{{ service }}">{{ service }}</h4>
+              {% if service in preferences.get("services", []) %}<span class="owned-badge">My service</span>{% endif %}
+              {% if info.preferred_language_match %}<span class="owned-badge">Preferred languages</span>{% endif %}
               <div class="svc-meta">
                 {% if info.monetization_types %}
                 <span class="mon">{{ monetization_label(info.monetization_types[0]) }}</span>
@@ -399,11 +424,11 @@
                 {% if c.audio_languages %}
                   {% for lang in c.audio_languages %}
                   <span class="lbadge {% if is_preferred_language(lang) %}hit{% endif %}">
-                    <span class="fl">{{ language_flag(lang) }}</span>{{ lang }}
+                    {{ language_name(lang) }}
                   </span>
                   {% endfor %}
                 {% else %}
-                  <span class="lbadge">Unknown</span>
+                  <span class="lbadge">Not reported</span>
                 {% endif %}
               </div>
               <div class="ll">💬 Subtitles</div>
@@ -411,11 +436,11 @@
                 {% if c.subtitle_languages %}
                   {% for lang in c.subtitle_languages %}
                   <span class="lbadge {% if lang|upper == 'FI' %}hit-fi{% elif is_preferred_language(lang) %}hit{% endif %}">
-                    <span class="fl">{{ language_flag(lang) }}</span>{{ lang }}
+                    {{ language_name(lang) }}
                   </span>
                   {% endfor %}
                 {% else %}
-                  <span class="lbadge">Unknown</span>
+                  <span class="lbadge">Not reported</span>
                 {% endif %}
               </div>
               </div>
@@ -426,7 +451,7 @@
         {% endfor %}
       </div>
       {% else %}
-      <div class="ledger"><div class="empty">No streaming offers match those filters.</div></div>
+      <div class="ledger"><div class="empty">No streaming offers match these filters. Try “Reset to my defaults” or “Show everything” above. Your saved preferences will stay unchanged.</div></div>
       {% endif %}
     </section>
     {% endif %}
@@ -437,8 +462,6 @@
     </footer>
   </div>
 
-  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
-  <script src="{{ url_for('static', filename='app.js') }}?v=20260514a"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=20261221c"></script>
 </body>
 </html>

@@ -7,8 +7,9 @@ from functools import lru_cache
 import os
 import time
 from typing import Iterable
+from urllib.parse import urlsplit
 
-from flask import Flask, redirect, render_template, request, send_from_directory, session, url_for
+from flask import Flask, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 from simplejustwatchapi import offers_for_countries, providers, search
 from simplejustwatchapi.exceptions import JustWatchApiError, JustWatchHttpError
 
@@ -22,6 +23,8 @@ app.config["SESSION_PERMANENT"] = True
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=365)
 
 _OFFERS_CACHE: dict[tuple[str, str, tuple[str, ...]], tuple[float, dict[str, list]]] = {}
+_PROVIDER_CACHE: dict[str, tuple[float, dict[str, str]]] = {}
+LANGUAGE_NAMES = dict(EN="English", FI="Finnish", SV="Swedish", NO="Norwegian", DA="Danish", DE="German", FR="French", ES="Spanish", IT="Italian", PT="Portuguese", NL="Dutch", ET="Estonian", LV="Latvian", LT="Lithuanian", PL="Polish", CS="Czech", SK="Slovak", HU="Hungarian", RO="Romanian", BG="Bulgarian", EL="Greek", TR="Turkish", RU="Russian", UK="Ukrainian", AR="Arabic", HE="Hebrew", HI="Hindi", JA="Japanese", KO="Korean", ZH="Chinese", TH="Thai", ID="Indonesian", MS="Malay", VI="Vietnamese", TA="Tamil", TE="Telugu")
 
 JUSTWATCH_COUNTRIES = {
     "AR", "AT", "AU", "BE", "BR", "BG", "CA", "CH", "CL", "CO", "CZ", "DE", "DK",
@@ -214,6 +217,9 @@ def fetch_offers(node_id: str, language: str, countries: Iterable[str]) -> dict[
 
 def _provider_data_for_country(country: str) -> dict[str, str]:
     code = (country or DEFAULT_SEARCH_COUNTRY).upper()
+    cached = _PROVIDER_CACHE.get(code)
+    if cached and time.time() - cached[0] < 3600:
+        return cached[1]
     try:
         entries = providers(code)
     except (JustWatchApiError, JustWatchHttpError):
@@ -227,6 +233,8 @@ def _provider_data_for_country(country: str) -> dict[str, str]:
                 data[name] = icon_url
             elif not data[name] and icon_url:
                 data[name] = icon_url
+    if data:
+        _PROVIDER_CACHE[code] = (time.time(), data)
     return data
 
 
@@ -288,6 +296,9 @@ def group_services(
     selected_services: set[str] | None = None,
     selected_audio_languages: set[str] | None = None,
     selected_subtitle_languages: set[str] | None = None,
+    preferred_audio_languages: set[str] | None = None,
+    preferred_subtitle_languages: set[str] | None = None,
+    preferred_services: set[str] | None = None,
 ) -> dict[str, dict[str, object]]:
     """Group offers into services with per-country language detail.
 
@@ -309,11 +320,21 @@ def group_services(
     )
     service_country_audio: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
     service_country_subtitles: dict[str, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    preference_scores: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    preferred_audio_languages = preferred_audio_languages or set()
+    preferred_subtitle_languages = preferred_subtitle_languages or set()
+    preferred_services = preferred_services or set()
+
+    def audio_sort(lang):
+        return (lang not in preferred_audio_languages, language_sort_key(lang))
+
+    def subtitle_sort(lang):
+        return (lang not in preferred_subtitle_languages, language_sort_key(lang))
 
     for country, offers in offers_by_country.items():
         for offer in offers:
             monetization_type = (offer.monetization_type or "").upper()
-            if selected_monetization_types and monetization_type not in selected_monetization_types:
+            if selected_monetization_types is not None and monetization_type not in selected_monetization_types:
                 continue
             audio_languages = {lang.upper() for lang in (offer.audio_languages or []) if lang}
             subtitle_languages = {lang.upper() for lang in (offer.subtitle_languages or []) if lang}
@@ -332,6 +353,9 @@ def group_services(
             icon_url = normalize_icon_url(getattr(package, "icon", "") or "")
 
             cu = country.upper()
+            # Score a single offer, so separate offers cannot invent a language pair.
+            score = int(bool(audio_languages & preferred_audio_languages)) + int(bool(subtitle_languages & preferred_subtitle_languages))
+            preference_scores[name][cu] = max(preference_scores[name][cu], score)
             service_to_countries[name].add(cu)
             service_to_audio_languages[name].update(audio_languages)
             service_to_subtitle_languages[name].update(subtitle_languages)
@@ -360,13 +384,13 @@ def group_services(
         mts = service_to_monetizations.get(name, set())
         mt_rank = min((rank.get(m, 5) for m in mts), default=5)
         in_fi = 0 if "FI" in service_to_countries.get(name, set()) else 1
-        return (in_fi, mt_rank, name.lower())
+        return (name not in preferred_services, -max(preference_scores[name].values(), default=0), in_fi, mt_rank, name.lower())
 
     for service, countries in sorted(service_to_countries.items(), key=svc_sort_key):
         by_country = []
         for country in sorted(countries, key=country_sort_key):
-            audio = sorted(service_country_audio.get(service, {}).get(country, set()), key=language_sort_key)
-            subs = sorted(service_country_subtitles.get(service, {}).get(country, set()), key=language_sort_key)
+            audio = sorted(service_country_audio.get(service, {}).get(country, set()), key=audio_sort)
+            subs = sorted(service_country_subtitles.get(service, {}).get(country, set()), key=subtitle_sort)
             by_country.append({
                 "country": country,
                 "audio_languages": audio,
@@ -375,6 +399,7 @@ def group_services(
             })
         by_country.sort(
             key=lambda c: (
+                -preference_scores[service][c["country"]],
                 country_detail_priority(c["audio_languages"], c["subtitle_languages"]),
                 country_sort_key(c["country"]),
             )
@@ -392,8 +417,9 @@ def group_services(
             )
         result[service] = {
             "countries": sorted(countries, key=country_sort_key),
-            "audio_languages": sorted(service_to_audio_languages.get(service, set()), key=language_sort_key),
-            "subtitle_languages": sorted(service_to_subtitle_languages.get(service, set()), key=language_sort_key),
+            "audio_languages": sorted(service_to_audio_languages.get(service, set()), key=audio_sort),
+            "subtitle_languages": sorted(service_to_subtitle_languages.get(service, set()), key=subtitle_sort),
+            "preferred_language_match": bool(preferred_audio_languages or preferred_subtitle_languages) and max(preference_scores[service].values(), default=0) == int(bool(preferred_audio_languages)) + int(bool(preferred_subtitle_languages)),
             "monetization_types": sorted(service_to_monetizations.get(service, set()), key=lambda m: rank.get(m, 5)),
             "offer_types": offer_types,
             "icon_url": service_to_icons.get(service, ""),
@@ -470,7 +496,17 @@ def apply_availability_request(context: dict, params) -> None:
     if not selected_node_id:
         raise ValueError("No result selected.")
 
-    selected_services = set(params.getlist("services"))
+    preferences = session.get("preferences", {})
+    explicit_filters = params.get("filters_applied") == "1" or any(
+        key in params for key in ("monetizations", "audio_languages", "subtitle_languages", "services", "only_owned", "audio_only", "subtitles_only", "services_only")
+    )
+    explicit_watch_options = params.get("filters_applied") == "1" or "monetizations" in params
+    requested_services = set(params.getlist("services")) if explicit_filters else set()
+    services_only = params.get("services_only") == "1"
+    selected_services = requested_services.copy() if services_only else set()
+    owned_services = set(preferences.get("services", []))
+    if explicit_filters and params.get("only_owned") == "1":
+        selected_services = selected_services & owned_services if selected_services else owned_services
     selected_monetizations = {
         value.strip().upper()
         for value in params.getlist("monetizations")
@@ -478,14 +514,16 @@ def apply_availability_request(context: dict, params) -> None:
     }
     selected_audio_languages = {
         value.strip().upper()
-        for value in params.getlist("audio_languages")
+        for value in (params.getlist("audio_languages") if explicit_filters else preferences.get("audio", []))
         if value.strip()
     }
     selected_subtitle_languages = {
         value.strip().upper()
-        for value in params.getlist("subtitle_languages")
+        for value in (params.getlist("subtitle_languages") if explicit_filters else preferences.get("subtitles", []))
         if value.strip()
     }
+    audio_only = params.get("audio_only") == "1"
+    subtitles_only = params.get("subtitles_only") == "1"
 
     offers_by_country = fetch_offers(
         node_id=selected_node_id,
@@ -500,27 +538,31 @@ def apply_availability_request(context: dict, params) -> None:
     ) = collect_filter_options(offers_by_country)
     available_services = set(title_service_options)
     available_service_icons = extract_service_icons_from_offers(offers_by_country)
-    market_service_icons = global_market_service_catalog()
+    market_service_icons = _provider_data_for_country(preferences.get("country", "FI"))
     market_service_names = set(market_service_icons.keys())
     service_options = build_service_options(
         available_services=available_services,
         market_service_names=market_service_names,
-        selected_services=selected_services,
+        selected_services=requested_services | owned_services,
         market_service_icons=market_service_icons,
         available_service_icons=available_service_icons,
     )
 
-    if not selected_monetizations:
+    if not explicit_watch_options:
         selected_monetizations = set(monetization_options)
 
-    full_availability = group_services(offers_by_country)
     availability = group_services(
         offers_by_country,
         selected_monetization_types=selected_monetizations,
         selected_services=selected_services,
-        selected_audio_languages=selected_audio_languages,
-        selected_subtitle_languages=selected_subtitle_languages,
+        selected_audio_languages=selected_audio_languages if audio_only else None,
+        selected_subtitle_languages=selected_subtitle_languages if subtitles_only else None,
+        preferred_audio_languages=selected_audio_languages,
+        preferred_subtitle_languages=selected_subtitle_languages,
+        preferred_services=requested_services or owned_services,
     )
+    if (explicit_filters and params.get("only_owned") == "1" and not selected_services) or (services_only and not requested_services) or (audio_only and not selected_audio_languages) or (subtitles_only and not selected_subtitle_languages):
+        availability = {}
 
     total_country_count = len({c for info in availability.values() for c in info["countries"]})
 
@@ -531,15 +573,66 @@ def apply_availability_request(context: dict, params) -> None:
     context["selected_node_id"] = selected_node_id
     context["service_options"] = service_options
     context["monetization_options"] = monetization_options
-    context["audio_language_options"] = audio_language_options
-    context["subtitle_language_options"] = subtitle_language_options
-    context["selected_services"] = sorted(selected_services)
+    context["audio_language_options"] = sorted(set(audio_language_options) | selected_audio_languages, key=lambda lang: (lang not in selected_audio_languages, language_sort_key(lang)))
+    context["subtitle_language_options"] = sorted(set(subtitle_language_options) | selected_subtitle_languages, key=lambda lang: (lang not in selected_subtitle_languages, language_sort_key(lang)))
+    context["selected_services"] = sorted(requested_services)
+    context["only_owned"] = explicit_filters and params.get("only_owned") == "1"
+    context["audio_only"] = audio_only
+    context["subtitles_only"] = subtitles_only
+    context["services_only"] = services_only
     context["selected_monetizations"] = sorted(selected_monetizations)
     context["selected_audio_languages"] = sorted(selected_audio_languages)
     context["selected_subtitle_languages"] = sorted(selected_subtitle_languages)
     context["availability"] = availability
     context["total_country_count"] = total_country_count
-    context["finland_summary"] = summarize_finland(full_availability)
+    context["finland_summary"] = summarize_finland(availability)
+
+
+@app.context_processor
+def preference_context():
+    return {"preferences": session.get("preferences", {}), "setup_done": "preferences" in session,
+            "language_names": LANGUAGE_NAMES, "language_name": lambda code: LANGUAGE_NAMES.get(code.upper(), code),
+            "language_choices": sorted(LANGUAGE_NAMES.items(), key=lambda item: (item[0] not in {"FI", "EN", "SV"}, item[1])),
+            "preference_countries": COUNTRY_NAMES}
+
+
+@app.route("/preferences", methods=["POST"])
+def save_preferences():
+    # JSON requests must originate from this app; do not allow cross-site form posts.
+    # Render terminates TLS before forwarding requests to Gunicorn.
+    origin = urlsplit(request.headers.get("Origin", ""))
+    if not request.is_json or (request.headers.get("Origin") and (origin.netloc != request.host or origin.scheme not in {"http", "https"})):
+        return jsonify(error="Please save preferences from this app."), 400
+    data = request.get_json()
+    if not isinstance(data, dict):
+        return jsonify(error="Invalid preferences."), 400
+    country = data.get("country", "FI")
+    if country not in JUSTWATCH_COUNTRIES:
+        return jsonify(error="Choose a supported country."), 400
+    result = {"country": country}
+    for key in ("audio", "subtitles", "services"):
+        values = data.get(key, [])
+        if not isinstance(values, list) or len(values) > 60 or any(not isinstance(v, str) or not v or len(v) > 120 for v in values):
+            return jsonify(error="Invalid selection."), 400
+        if key != "services" and any(not v.isalpha() or not 2 <= len(v) <= 3 for v in values):
+            return jsonify(error="Invalid language."), 400
+        result[key] = list(dict.fromkeys(v.upper() if key != "services" else v for v in values))
+    if sum(len(v.encode("utf-8")) for key in ("audio", "subtitles", "services") for v in result[key]) > 2000:
+        return jsonify(error="Too many preferences. Please select fewer services."), 400
+    session.permanent = True
+    session["preferences"] = result
+    return jsonify(preferences=result)
+
+
+@app.route("/api/services")
+def service_catalog():
+    country = request.args.get("country", "FI").upper()
+    if country not in JUSTWATCH_COUNTRIES:
+        return jsonify(error="Choose a supported country."), 400
+    catalog = _provider_data_for_country(country)
+    if not catalog:
+        return jsonify(error="Service catalog unavailable. Try again or keep your saved services."), 502
+    return jsonify(services=sorted(catalog, key=str.casefold))
 
 
 def is_authenticated() -> bool:
@@ -577,7 +670,7 @@ def login():
 
 @app.route("/logout", methods=["POST"])
 def logout():
-    session.clear()
+    session.pop("authenticated", None)
     return redirect(url_for("login"))
 
 

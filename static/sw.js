@@ -2,10 +2,10 @@
 // Strategy:
 //   - Precache app shell on install (styles, fonts manifest, icons, offline page)
 //   - HTML: network-first → fallback to last-cached page → offline page
-//   - Static assets: cache-first
+//   - Same-origin assets: network-first with offline fallback
 //   - Cross-origin fonts/cdn: stale-while-revalidate
 
-const VERSION = "msno-v32";
+const VERSION = "msno-v35";
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const HTML_CACHE = `${VERSION}-html`;
@@ -85,19 +85,16 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Same-origin static assets: cache-first
+  // Same-origin assets: refresh online; retain offline fallback.
   if (url.origin === self.location.origin) {
     event.respondWith(
-      caches.match(request).then((cached) => {
-        if (cached) return cached;
-        return fetch(request).then((response) => {
-          if (response && response.status === 200) {
-            const copy = response.clone();
-            caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        });
-      })
+      fetch(request).then((response) => {
+        if (response.ok) {
+          const copy = response.clone();
+          caches.open(RUNTIME_CACHE).then(cache => cache.put(request, copy));
+        }
+        return response;
+      }).catch(() => caches.match(request).then(cached => cached || Response.error()))
     );
     return;
   }

@@ -1,173 +1,242 @@
-// No missä se nyt oli — client-side glue
-// 1. Pill checkbox toggle visuals (auto-submit-free)
-// 2. Services select2 + localStorage persistence (across searches, forever)
-// 3. Service worker registration
+// Device preferences are stored in the signed, persistent app session.
+(() => {
+  const saved = JSON.parse(document.getElementById('saved-preferences').textContent);
+  let preferences = saved.values;
+  const dialog = document.getElementById('preferences-dialog');
+  const form = document.getElementById('preferences-form');
+  const country = document.getElementById('preference-country');
+  const catalogCountry = document.getElementById('catalog-country');
+  const serviceBox = document.getElementById('preference-services');
+  const catalogStatus = document.getElementById('catalog-status');
+  const names = new Intl.DisplayNames(['en'], {type: 'language'});
+  const languageName = code => { try { return names.of(code.toLowerCase()) || code; } catch { return code; } };
+  let chosenServices = new Set();
+  let catalogs = new Map();
+  let catalogRevision = 0;
+  let filterRevision = 0;
+  let filterController;
+  let filterTimer;
 
-(function () {
-  // ── 0. Immediate loading state for long server requests ─────────────
-  const loadingOverlay = document.getElementById("loading-overlay");
-  const loadingSub = document.getElementById("loading-subtext");
-  function showLoading(message) {
-    if (!loadingOverlay) return;
-    if (loadingSub && message) loadingSub.textContent = message;
-    loadingOverlay.hidden = false;
+  function selection(group) {
+    return [...form.querySelectorAll(`input[name="${group}"]:checked`)].map(el => el.value);
   }
-  function hideLoading() {
-    if (!loadingOverlay) return;
-    loadingOverlay.hidden = true;
-  }
-
-  // Back/forward cache can restore previous DOM state with overlay visible.
-  window.addEventListener("pageshow", hideLoading);
-  window.addEventListener("load", hideLoading);
-
-  document.querySelectorAll("form.result-form").forEach((form) => {
-    form.addEventListener("submit", () => {
-      const titleInput = form.querySelector('input[name="selected_title"]');
-      const title = titleInput ? titleInput.value : "";
-      const msg = title
-        ? `Loading ${title} availability`
-        : "Fetching title data from JustWatch";
-      showLoading(msg);
-    });
-  });
-  const filtersForm = document.getElementById("filters-form");
-  if (filtersForm) {
-    filtersForm.addEventListener("submit", () => {
-      showLoading("Applying filters and refreshing offers");
+  function syncPills(root = document) {
+    root.querySelectorAll('.checkbox-pill').forEach(label => {
+      label.classList.toggle('on', label.querySelector('input').checked);
     });
   }
-
-  // ── 1. Pill checkbox visual sync ────────────────────────────────────
-  document.querySelectorAll("label.checkbox-pill").forEach((label) => {
-    const cb = label.querySelector("input[type=checkbox]");
-    if (!cb) return;
-    const sync = () => label.classList.toggle("on", cb.checked);
-    cb.addEventListener("change", sync);
-    sync();
-  });
-
-  // ── 2. Services select + cross-search persistence ───────────────────
-  const SERVICE_STORAGE_KEY = "msno_selected_services_v1";
-
-  function restoreServiceSelection($select) {
-    if (($select.val() || []).length > 0) return [];
-    try {
-      const raw = localStorage.getItem(SERVICE_STORAGE_KEY);
-      if (!raw) return [];
-      const saved = JSON.parse(raw);
-      if (!Array.isArray(saved)) return [];
-      const available = new Set(
-        $select.find("option").map((_, opt) => opt.value).get()
-      );
-      const missing = saved.filter((v) => !available.has(v));
-      missing.forEach((value) => {
-        const option = new Option(value, value, true, true);
-        option.dataset.unavailable = "1";
-        $select.append(option);
+  function updateSummary() {
+    const audio = (preferences.audio || []).map(languageName).join(', ') || 'Any';
+    const subtitles = (preferences.subtitles || []).map(languageName).join(', ') || 'Any';
+    const services = (preferences.services || []).join(', ') || 'None selected';
+    document.getElementById('preferences-summary').textContent = `Prefer audio: ${audio} · Subtitles: ${subtitles} · My services: ${services}`;
+  }
+  function drawServices() {
+    const local = catalogs.get(country.value) || [];
+    const browsing = catalogs.get(catalogCountry.value) || [];
+    const all = new Set([...local, ...browsing, ...chosenServices]);
+    const query = document.getElementById('service-search').value.toLowerCase();
+    const groups = [['Available in your country', [...all].filter(s => local.includes(s))],
+      ['Other countries / saved services', [...all].filter(s => !local.includes(s))]];
+    serviceBox.replaceChildren();
+    groups.forEach(([heading, services]) => {
+      const matches = services.filter(s => s.toLowerCase().includes(query)).sort((a,b) => a.localeCompare(b));
+      if (!matches.length) return;
+      const h = document.createElement('h3'); h.textContent = heading; serviceBox.append(h);
+      matches.forEach(service => {
+        const label = document.createElement('label'); label.className = 'pill checkbox-pill';
+        const input = document.createElement('input'); input.type = 'checkbox'; input.value = service;
+        input.checked = chosenServices.has(service);
+        input.addEventListener('change', () => {
+          if (input.checked) chosenServices.add(service); else chosenServices.delete(service);
+          syncPills(serviceBox);
+        });
+        label.append(input, document.createTextNode(service)); serviceBox.append(label);
       });
-      const finalValues = [...new Set(saved)];
-      if (finalValues.length > 0) {
-        $select.val(finalValues).trigger("change.select2");
+    });
+    syncPills(serviceBox);
+  }
+  async function loadCatalog() {
+    const revision = ++catalogRevision;
+    const code = catalogCountry.value;
+    catalogStatus.textContent = 'Loading services…';
+    try {
+      if (!catalogs.has(code)) {
+        const response = await fetch(`/api/services?country=${encodeURIComponent(code)}`);
+        if (!response.ok) throw new Error('Could not load services. Try another country or try again. Your saved services are kept.');
+        const data = await response.json(); catalogs.set(code, data.services);
       }
-      return missing;
-    } catch (_) {
-      return [];
+      if (revision !== catalogRevision) return;
+      catalogStatus.textContent = 'Tick the services you have. Browse another country to add more.';
+      drawServices();
+    } catch (error) {
+      if (revision !== catalogRevision) return;
+      catalogStatus.textContent = error.message; drawServices();
     }
   }
-
-  function persistServiceSelection($select) {
+  function openPreferences() {
+    document.getElementById('preferences-error').textContent = '';
+    country.value = preferences.country || 'FI';
+    if (!saved.saved) {
+      const region = (navigator.language.split('-')[1] || '').toUpperCase();
+      if ([...country.options].some(o => o.value === region)) {
+        country.value = region;
+        document.getElementById('country-hint').textContent = 'Country suggested from your browser language. Check it is correct; you can change it.';
+      }
+    }
+    catalogCountry.value = country.value;
+    chosenServices = new Set(preferences.services || []);
+    ['audio', 'subtitles'].forEach(group => {
+      const values = preferences[group] || [];
+      form.querySelectorAll(`input[name="${group}"]`).forEach(el => {el.checked = values.includes(el.value);});
+      form.querySelector(`[data-any="${group}"]`).checked = values.length === 0;
+    });
+    document.getElementById('service-search').value = '';
+    document.getElementById('import-hint').hidden = true;
+    syncPills(form); drawServices(); dialog.showModal(); loadCatalog();
+  }
+  country.addEventListener('change', () => { catalogCountry.value = country.value; loadCatalog(); });
+  catalogCountry.addEventListener('change', loadCatalog);
+  document.getElementById('service-search').addEventListener('input', drawServices);
+  form.addEventListener('change', event => {
+    const group = event.target.closest('[data-language-group]');
+    if (!group) return;
+    const key = group.dataset.languageGroup;
+    const any = group.querySelector('[data-any]');
+    if (event.target === any) {
+      // Any is exclusive. It cannot be unchecked without choosing a language.
+      group.querySelectorAll(`input[name="${key}"]`).forEach(el => {el.checked = false;});
+      any.checked = true;
+    } else any.checked = selection(key).length === 0;
+    syncPills(group);
+  });
+  let previousServices = [];
+  try {
+    const value = JSON.parse(localStorage.getItem('msno_selected_services_v1') || '[]');
+    if (Array.isArray(value)) previousServices = value.filter(v => typeof v === 'string' && v.length <= 120).slice(0, 60);
+  } catch (_) {}
+  document.getElementById('import-services').hidden = !previousServices.length;
+  document.getElementById('import-services').addEventListener('click', () => {
+    previousServices.forEach(service => chosenServices.add(service));
+    document.getElementById('import-hint').hidden = false;
+    document.getElementById('service-search').value = '';
+    drawServices();
+  });
+  document.getElementById('edit-preferences').addEventListener('click', openPreferences);
+  document.getElementById('cancel-preferences').addEventListener('click', async () => {
+    if (saved.saved) { dialog.close(); return; }
+    // Skipping setup is explicit: any languages, no owned services.
+    await savePreferences({country:country.value, audio:[], subtitles:[], services:[]});
+  });
+  async function savePreferences(values) {
+    const button = form.querySelector('[type="submit"]'); button.disabled = true;
+    const errorBox = document.getElementById('preferences-error'); errorBox.textContent = '';
     try {
-      const values = ($select.val() || []).filter(
-        (v) =>
-          !$select
-            .find('option[value="' + v.replace(/"/g, '\\"') + '"]')
-            .data("unavailable")
-      );
-      localStorage.setItem(SERVICE_STORAGE_KEY, JSON.stringify(values));
-    } catch (_) {}
+      const response = await fetch('/preferences', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(values)});
+      if (!response.ok) throw new Error('Could not save preferences. Please try again.');
+      const data = await response.json(); preferences = data.preferences; saved.saved = true;
+      updateSummary(); dialog.close();
+      if (document.getElementById('filters-form')) resetFilters(false);
+    } catch (error) {
+      errorBox.textContent = error.message;
+      const status = document.getElementById('filter-status');
+      if (!dialog.open && status) status.textContent = error.message;
+    }
+    finally {button.disabled = false;}
   }
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    savePreferences({country:country.value, audio:selection('audio'), subtitles:selection('subtitles'), services:[...chosenServices]});
+  });
 
-  if (window.jQuery) {
-    jQuery(function ($) {
-      const $services = $("#services-select");
-      if ($services.length === 0) return;
-
-      function formatServiceOption(state) {
-        if (!state.id) return state.text;
-        const $el = $(state.element);
-        const available = Number($el.data("available")) === 1;
-        const unavailable = Number($el.data("unavailable")) === 1;
-        const icon = String($el.data("icon") || "").trim();
-        const $row = $('<span class="svc-opt-row"></span>');
-        if (available) $row.addClass("is-available");
-        if (unavailable) $row.addClass("is-saved");
-        if (icon) {
-          $row.append($('<img class="svc-opt-logo" alt="" />').attr("src", icon));
-        }
-        $row.append($('<span class="svc-opt-name"></span>').text(state.text));
-        return $row;
+  const FILTER_KEYS = ['monetizations', 'audio_languages', 'subtitle_languages', 'services', 'only_owned', 'audio_only', 'subtitles_only', 'services_only', 'filters_applied'];
+  async function applyFilters(url) {
+    const revision = ++filterRevision;
+    if (filterController) filterController.abort();
+    filterController = new AbortController();
+    const detail = document.getElementById('detail');
+    const status = document.getElementById('filter-status');
+    detail.setAttribute('aria-busy','true'); detail.classList.add('updating');
+    if (status) status.textContent = 'Updating results…';
+    try {
+      const response = await fetch(url, {signal:filterController.signal});
+      if (!response.ok) throw new Error('Could not update results. Check your connection and try again.');
+      const html = new DOMParser().parseFromString(await response.text(), 'text/html');
+      const next = html.getElementById('detail');
+      if (!next) throw new Error('Could not update results. Reload the page to sign in or try again.');
+      if (revision !== filterRevision) return;
+      // API errors are rendered by Flask outside the detail section.
+      const error = html.querySelector('.error');
+      if (error) throw new Error(error.textContent);
+      const focused = document.activeElement;
+      const activeName = focused?.name, activeValue = focused?.value;
+      const openServices = detail.querySelector('.service-filter')?.open;
+      const openFilters = detail.querySelector('.filter-panel')?.open;
+      detail.replaceWith(next); syncPills(next);
+      if (openFilters) next.querySelector('.filter-panel').open = true;
+      if (openServices) next.querySelector('.service-filter').open = true;
+      if (activeName) {
+        const replacement = [...next.querySelectorAll('input')].find(el => el.name === activeName && el.value === activeValue);
+        replacement?.focus({preventScroll:true});
       }
-
-      function hideSelectedMatcher(params, data) {
-        if (!data.id) return data;
-        const selected = new Set($services.val() || []);
-        if (selected.has(String(data.id))) return null;
-        const term = $.trim((params.term || "")).toLowerCase();
-        if (!term) return data;
-        const text = String(data.text || "").toLowerCase();
-        return text.includes(term) ? data : null;
-      }
-
-      $services.select2({
-        placeholder: "All services — pick to filter",
-        allowClear: true,
-        width: "100%",
-        closeOnSelect: false,
-        templateResult: formatServiceOption,
-        templateSelection: formatServiceOption,
-        matcher: hideSelectedMatcher,
-      });
-
-      // UX rule: dropdown can add selections, but unselect must happen via chips.
-      $services.on("select2:unselecting", function (e) {
-        const oe = e.params && e.params.args && e.params.args.originalEvent;
-        if (!oe || !oe.target || typeof oe.target.closest !== "function") return;
-        const fromResultsList = oe.target.closest(".select2-results__option");
-        if (fromResultsList) {
-          e.preventDefault();
-        }
-      });
-
-      restoreServiceSelection($services);
-      $services.on("change", () => persistServiceSelection($services));
-
-      // explicit clear button — wipes both selection and persisted memory
-      $("#services-clear").on("click", () => {
-        try { localStorage.removeItem(SERVICE_STORAGE_KEY); } catch (_) {}
-        $services.val(null).trigger("change");
-      });
-
-      // Reset filters: also uncheck pills
-      $("#filters-reset").on("click", function () {
-        setTimeout(() => {
-          document.querySelectorAll("label.checkbox-pill").forEach((label) => {
-            const cb = label.querySelector("input[type=checkbox]");
-            if (cb) {
-              label.classList.toggle("on", cb.checked);
-            }
-          });
-        }, 10);
-      });
-    });
+      history.replaceState(null, '', url);
+      document.getElementById('filter-status').textContent = '';
+    } catch (error) {
+      if (error.name === 'AbortError' || revision !== filterRevision) return;
+      if (status) status.textContent = `${error.message} Results below have not been updated. Use “Retry filters” to try again.`;
+      detail.classList.add('filter-failed');
+    } finally {
+      if (revision === filterRevision) {detail.removeAttribute('aria-busy'); detail.classList.remove('updating');}
+    }
   }
-
-  // ── 3. Service worker ───────────────────────────────────────────────
-  if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => {
-      navigator.serviceWorker
-        .register("/sw.js", { scope: "/" })
-        .catch((err) => console.warn("SW register failed", err));
-    });
+  function filterURL() {
+    const current = document.getElementById('filters-form');
+    return `${location.pathname}?${new URLSearchParams(new FormData(current))}`;
+  }
+  function resetFilters(unrestricted) {
+    clearTimeout(filterTimer);
+    const url = new URL(filterURL(), location.origin);
+    FILTER_KEYS.forEach(key => url.searchParams.delete(key));
+    if (unrestricted) {
+      url.searchParams.set('filters_applied','1');
+      document.querySelectorAll('input[name="monetizations"]').forEach(el => url.searchParams.append('monetizations',el.value));
+    }
+    applyFilters(url.pathname + url.search);
+  }
+  document.addEventListener('change', event => {
+    if (!event.target.closest('#filters-form')) return;
+    syncPills(event.target.closest('#filters-form'));
+    // Invalidate any older request immediately, including while debouncing.
+    ++filterRevision; filterController?.abort(); clearTimeout(filterTimer);
+    document.getElementById('filter-status').textContent = 'Selections changed. Updating results…';
+    filterTimer = setTimeout(() => applyFilters(filterURL()), 180);
+  });
+  document.addEventListener('submit', event => {
+    if (event.target.id === 'filters-form') {event.preventDefault(); clearTimeout(filterTimer); applyFilters(filterURL());}
+    if (event.target.matches('.result-form')) {
+      const overlay = document.getElementById('loading-overlay'); if (overlay) overlay.hidden = false;
+    }
+  });
+  document.addEventListener('click', event => {
+    if (event.target.id === 'filters-reset') resetFilters(false);
+    if (event.target.id === 'filters-all') resetFilters(true);
+    if (event.target.id === 'filters-save-defaults') {
+      const filters = document.getElementById('filters-form');
+      const values = name => [...filters.querySelectorAll(`input[name="${name}"]:checked`)].map(el => el.value);
+      // Save only language defaults; service ownership stays in My preferences.
+      savePreferences({...preferences, country:preferences.country || 'FI',
+        audio:values('audio_languages'), subtitles:values('subtitle_languages')});
+    }
+    if (event.target.id === 'filters-retry') {clearTimeout(filterTimer); applyFilters(filterURL());}
+  });
+  window.addEventListener('pageshow', () => {
+    const overlay = document.getElementById('loading-overlay'); if (overlay) overlay.hidden = true;
+    syncPills();
+  });
+  window.addEventListener('popstate', () => location.reload());
+  updateSummary(); syncPills();
+  if (!saved.saved) openPreferences();
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js', {scope:'/', updateViaCache:'none'}).catch(console.warn);
   }
 })();
