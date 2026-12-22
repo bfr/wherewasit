@@ -1136,8 +1136,7 @@ def preference_context():
             "install_token": install_token(),
             "language_names": LANGUAGE_NAMES, "language_name": lambda code: DISPLAY_LANGUAGE_NAMES.get(code.upper(), code),
             "language_choices": sorted(LANGUAGE_NAMES.items(), key=lambda item: (item[0] not in {"FI", "EN", "SV"}, item[1])),
-            "preference_countries": COUNTRY_NAMES, "warnings_enabled": people.warnings_enabled(),
-            "warning_search_enabled": people.warnings_enabled() and store.enabled()}
+            "preference_countries": COUNTRY_NAMES, "warnings_enabled": people.warnings_enabled()}
 
 
 @app.route("/preferences", methods=["POST"])

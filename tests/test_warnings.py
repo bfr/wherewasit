@@ -96,6 +96,8 @@ class WarningsTest(unittest.TestCase):
         self.assertEqual(self.client.get('/api/warning-topics').get_json()['topics'], TOPICS)
         page = self.client.get('/').get_data(as_text=True)
         self.assertIn('id="warning-search"', page)
+        # The search-box picker works without the database (it filters title results): its script must load.
+        self.assertIn('class="warning-filter"', page); self.assertIn('warning-filter.js', page)
 
 
 class BadgesAndCheckedTest(WarningsTest):
