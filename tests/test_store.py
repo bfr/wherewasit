@@ -74,6 +74,16 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(store.checked_titles([153, 999], 'No'), ([], 2))  # All chosen must match.
         self.assertEqual(store.checked_titles([], 'No'), ([], 0))
 
+    def test_people_from_cached_credits(self):
+        keanu = {'id': '3036', 'name': 'Keanu Reeves', 'role': 'ACTOR', 'source': 'justwatch', 'character': 'Neo'}
+        for node in ('tm10', 'tm11'):
+            store.save(('credits', node), {'title': 'x', 'is_series': False, 'cast': [keanu], 'directors': [
+                {'id': '1', 'name': 'Lana Wachowski', 'role': 'DIRECTOR', 'source': 'justwatch', 'character': ''}], 'writers': [], 'imdb_id': None}, 3600)
+        store.flush()
+        self.assertEqual(store.search_people('keanu'), [{'id': '3036', 'name': 'Keanu Reeves', 'role': 'ACTOR', 'titles': 2}])
+        self.assertEqual(store.search_people('wachow')[0]['role'], 'DIRECTOR')
+        self.assertEqual(store.search_people('%'), [])
+
     def test_down_database_falls_back_quickly(self):
         store.close()
         with patch.dict(os.environ, {'DATABASE_URL': 'postgresql://x:y@127.0.0.1:1/none'}):

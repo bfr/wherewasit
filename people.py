@@ -314,6 +314,59 @@ def _title_card(node, credits):
             'imdb_id':(content.get('externalIds') or {}).get('imdbId','')}
 
 
+# Wikidata properties for a person's credits: writer, cast or voice, director.
+WIKIDATA_ROLES = {'WRITER': 'wdt:P58', 'ACTOR': 'wdt:P161|wdt:P725', 'DIRECTOR': 'wdt:P57'}
+WIKI_API = 'https://www.wikidata.org/w/api.php'
+# Occupations: actor, film actor, television actor, voice actor, film director.
+PEOPLE_OCCUPATIONS = ('Q33999', 'Q10800557', 'Q10798782', 'Q2405480', 'Q2526255')
+
+
+def _wikidata_people(text):
+    """Actors and directors on Wikidata whose name matches, best known first (by Wikipedia editions)."""
+    headers = {'User-Agent': 'Missaseoli/1.0 (https://missaseoli.bfr.fi)'}
+    words = ' '.join(re.findall(r'[\w\'-]+', text))[:80]
+    if not words: return []
+    found = httpx.get(WIKI_API, headers=headers, timeout=6, params={
+        'action': 'query', 'list': 'search', 'format': 'json', 'srlimit': 12, 'srprop': '',
+        'srsearch': f'{words}* haswbstatement:' + '|'.join(f'P106={q}' for q in PEOPLE_OCCUPATIONS)})
+    found.raise_for_status()
+    ids = [r['title'] for r in found.json().get('query', {}).get('search', []) if re.fullmatch(r'Q[0-9]{1,12}', r.get('title', ''))]
+    if not ids: return []
+    entities = httpx.get(WIKI_API, headers=headers, timeout=6, params={
+        'action': 'wbgetentities', 'ids': '|'.join(ids), 'props': 'labels|descriptions|sitelinks|claims', 'languages': 'en', 'format': 'json'})
+    entities.raise_for_status()
+    people = []
+    typed = [w.casefold() for w in re.findall(r"[\w'-]+", text)]
+    for entity_id, e in entities.json().get('entities', {}).items():
+        name = ((e.get('labels') or {}).get('en') or {}).get('value')
+        if not name: continue
+        # The search also matches other text (a film they made): keep names that start with what was typed.
+        name_words = [w.casefold() for w in re.findall(r"[\w'-]+", name)]
+        if not all(any(n.startswith(w) for n in name_words) for w in typed): continue
+        occupations = {(c.get('mainsnak', {}).get('datavalue', {}).get('value') or {}).get('id') for c in (e.get('claims') or {}).get('P106', [])}
+        role = 'ACTOR' if occupations & set(PEOPLE_OCCUPATIONS[:4]) else 'DIRECTOR'
+        people.append({'id': entity_id, 'name': name[:200], 'source': 'wikidata', 'role': role,
+                       'description': ((e.get('descriptions') or {}).get('en') or {}).get('value', '')[:80],
+                       'fame': len(e.get('sitelinks') or {})})
+    return sorted(people, key=lambda p: -p['fame'])
+
+
+def search_people(text):
+    """People for the search suggestions: actors and directors in titles seen here first (JustWatch pages
+    with posters), then anyone else from Wikidata. Wikidata trouble only drops its part."""
+    text = ' '.join(text.split())[:80]
+    if len(text) < 2: return []
+    people = [{**p, 'source': 'justwatch', 'description': f"{p['titles']} title{'s' if p['titles'] != 1 else ''} seen here"}
+              for p in store.search_people(text)]
+    try:
+        wiki = _cached(('people-search', text.casefold()), lambda: _wikidata_people(text), ttl=3600)
+    except MetadataUnavailable:
+        wiki = []
+    known = {p['name'].casefold() for p in people}
+    people += [p for p in wiki if p['name'].casefold() not in known]
+    return people[:6]
+
+
 def person_titles(person_id, source, role, page=0, exclude=''):
     if role not in ROLES or not 0 <= page <= 20: raise ValueError('Invalid filmography request')
     if source == 'justwatch':
@@ -337,19 +390,19 @@ def person_titles(person_id, source, role, page=0, exclude=''):
                 card = _title_card(node,matching)
                 if card: results.append(card)
             return {'name':name,'titles':results,'has_next':data.get('pageInfo',{}).get('hasNextPage',False)}
-    elif source == 'wikidata' and role == 'WRITER':
+    elif source == 'wikidata' and role in WIKIDATA_ROLES:
         if not re.fullmatch(r'Q[0-9]{1,12}',person_id): raise ValueError('Invalid person')
         def load():
             query = '''SELECT ?work ?workLabel ?kind ?imdbId ?released WHERE {
               { SELECT ?work ?kind (SAMPLE(?imdb) AS ?imdbId) (MIN(?date) AS ?released) WHERE {
                   VALUES ?kind { wd:Q11424 wd:Q5398426 }
-                  ?work wdt:P58 wd:%s; wdt:P345 ?imdb; wdt:P31/wdt:P279* ?kind.
+                  ?work %s wd:%s; wdt:P345 ?imdb; wdt:P31/wdt:P279* ?kind.
                   OPTIONAL { ?work wdt:P577 ?date. }
                 } GROUP BY ?work ?kind ORDER BY DESC(?released) ?work LIMIT 13 OFFSET %d
               }
               SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
-            } ORDER BY DESC(?released) ?work''' % (person_id,page*12)
-            rows = _sparql(query)
+            } ORDER BY DESC(?released) ?work''' % (WIKIDATA_ROLES[role],person_id,page*12)
+            rows = _sparql(query, timeout=15)
             titles = [];seen = set()
             for row in rows[:12]:
                 imdb_id = _value(row,'imdbId')
@@ -358,13 +411,14 @@ def person_titles(person_id, source, role, page=0, exclude=''):
                 titles.append({'imdb_id':imdb_id,'node_id':'','title':_value(row,'workLabel'),
                                'year':_value(row,'released')[:4],
                                'type':'MOVIE' if _value(row,'kind').endswith('/Q11424') else 'SHOW',
-                               'poster':'','description':'','roles':['Writer'],'character':''})
+                               'poster':'','description':'','roles':[ROLES[role]],'character':''})
             return {'name':'','titles':titles,'has_next':len(rows)>12}
     else:
         raise ValueError('Invalid person source')
     result = dict(_cached(('person',source,person_id,role,page),load))
+    # Leave out the title the person was opened from (nothing to leave out when opened from search).
     result['titles'] = list({t['node_id'] or t['imdb_id']:t for t in result['titles']
-                             if t['node_id']!=exclude and t['imdb_id']!=exclude}.values())
+                             if not exclude or (t['node_id']!=exclude and t['imdb_id']!=exclude)}.values())
     return result
 
 

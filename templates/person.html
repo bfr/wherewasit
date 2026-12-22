@@ -5,7 +5,7 @@
   <title>More from {{ person_name }} — No missä se nyt oli?</title>
   <meta name="theme-color" content="#0f131b" />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" />
-  <link rel="stylesheet" href="{{ url_for('static',filename='styles.css') }}?v=20261222w" />
+  <link rel="stylesheet" href="{{ url_for('static',filename='styles.css') }}?v=20261222x" />
 </head>
 <body>
   <main class="shell filmography">
@@ -32,9 +32,9 @@
       {% if page > 0 %}<a href="{{ url_for('person_view',source=source,person_id=person_id,role=role,name=person_name,origin=origin,exclude=exclude,return_to=return_to,page=page-1) }}">← Previous</a>{% endif %}
       {% if data.has_next and page < 20 %}<a href="{{ url_for('person_view',source=source,person_id=person_id,role=role,name=person_name,origin=origin,exclude=exclude,return_to=return_to,page=page+1) }}">More titles →</a>{% endif %}
     </nav>
-    <p class="credits-note">{{ 'Selected writing credits. ' if source == 'wikidata' }}This list may be incomplete.</p>
+    <p class="credits-note">{{ 'From Wikidata: posters show when a title is opened. ' if source == 'wikidata' }}This list may be incomplete.</p>
     {% endif %}
   </main>
-  <script src="{{ url_for('static',filename='filmography.js') }}?v=20261222w"></script>
+  <script src="{{ url_for('static',filename='filmography.js') }}?v=20261222x"></script>
 </body>
 </html>

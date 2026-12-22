@@ -535,6 +535,18 @@ def warning_check():
     return response
 
 
+@app.route("/api/suggest-people")
+def suggest_people():
+    """People for the search box while typing; a separate request so titles never wait for it."""
+    query = " ".join(request.args.get("q", "").split())[:80]
+    people_found = people.search_people(query) if len(query) >= 2 else []
+    for p in people_found:
+        p["url"] = url_for("person_view", source=p["source"], person_id=p["id"], role=p["role"], name=p["name"], return_to="/")
+    response = jsonify(people=[{k: p[k] for k in ("name", "role", "description", "url")} for p in people_found])
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.route("/api/warning-topics")
 def warning_topics():
     """All content-warning topics, for the searchable list in preferences."""

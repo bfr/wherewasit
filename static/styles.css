@@ -96,6 +96,8 @@ summary::-webkit-details-marker { display: none; }
 .suggestions li { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
 .suggestions li:hover, .suggestions li[aria-selected="true"] { background: var(--surface-2); }
 .suggestion-poster { flex: none; width: 34px; aspect-ratio: 2 / 3; border-radius: 4px; background: var(--surface-2) center / cover no-repeat; }
+.suggestion-face { display: grid; place-items: center; aspect-ratio: 1; border-radius: 50%; color: var(--ink-mute); font-size: 15px; }
+.suggestions .suggestion-heading { padding: 8px 10px 2px; color: var(--ink-mute); font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; cursor: default; background: none; }
 .suggestion-text { min-width: 0; }
 .suggestion-title { display: block; overflow: hidden; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
 .suggestion-meta { display: block; color: var(--ink-mute); font-size: 13px; }

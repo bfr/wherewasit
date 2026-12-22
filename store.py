@@ -184,6 +184,19 @@ def checked_titles(topic_ids, answer, limit=60):
     return sorted(titles, key=lambda t: t['title'].casefold()), total
 
 
+def search_people(text, limit=4):
+    """Actors and directors in cached credits whose name contains text, most titles first."""
+    pattern = '%' + text.casefold().replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+    rows = _run(lambda conn: conn.execute(f'''
+        SELECT p->>'id', max(p->>'name'), role, count(*) FROM (
+          SELECT jsonb_array_elements(value->'cast') AS p, 'ACTOR' AS role FROM {SCHEMA}.cache WHERE kind = 'credits' AND expires_at > now()
+          UNION ALL
+          SELECT jsonb_array_elements(value->'directors'), 'DIRECTOR' FROM {SCHEMA}.cache WHERE kind = 'credits' AND expires_at > now()
+        ) people WHERE lower(p->>'name') LIKE %s AND p->>'id' ~ '^[0-9]{{1,12}}$'
+        GROUP BY p->>'id', role ORDER BY count(*) DESC, max(p->>'name') LIMIT %s''', (pattern, limit)).fetchall())
+    return [{'id': r[0], 'name': r[1], 'role': r[2], 'titles': r[3]} for r in rows or []]
+
+
 # ── Encoding cached values ──
 # Some cached values use types JSON cannot keep (sets, tuple or int keys). Each kind that
 # is stored says how to encode and decode; anything else stays in memory only.

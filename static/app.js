@@ -590,34 +590,58 @@
     const titleURL = t => '/?' + new URLSearchParams({action: 'availability', title: searchInput.value.trim(), selected_title: t.title,
       selected_object_type: t.type, selected_description: t.description || '', selected_poster_url: t.poster || '', selected_node_id: t.node_id});
     const open = t => { const overlay = document.getElementById('loading-overlay'); if (overlay) overlay.hidden = false; location.href = titleURL(t); };
-    function show(titles) {
-      suggestionList.replaceChildren(...titles.map((t, i) => {
-        const li = document.createElement('li'); li.id = `suggestion-${i}`; li.setAttribute('role', 'option'); li.setAttribute('aria-selected', 'false');
+    // Titles first, then a "People" section (loaded separately, so titles never wait for it).
+    let shownTitles = [], shownPeople = [];
+    function option(id, onOpen) {
+      const li = document.createElement('li'); li.id = id; li.setAttribute('role', 'option'); li.setAttribute('aria-selected', 'false');
+      li.addEventListener('mousedown', event => event.preventDefault());  // Keep focus in the box.
+      li.addEventListener('click', onOpen);
+      return li;
+    }
+    function draw() {
+      // With people found, 4 titles and 3 people, so both fit on a phone without scrolling.
+      const titles = shownPeople.length ? shownTitles.slice(0, 4) : shownTitles;
+      const rows = titles.map((t, i) => {
+        const li = option(`suggestion-${i}`, () => open(t));
         const poster = document.createElement('span'); poster.className = 'suggestion-poster';
         if (t.poster) poster.style.backgroundImage = `url("${t.poster.replace('{profile}', 's166').replace('{format}', 'webp').replace('/s718/', '/s166/')}")`;
         const text = document.createElement('span'); text.className = 'suggestion-text';
         const name = document.createElement('span'); name.className = 'suggestion-title'; name.textContent = t.title;
         const meta = document.createElement('span'); meta.className = 'suggestion-meta'; meta.textContent = `${t.year} · ${t.type === 'MOVIE' ? 'Film' : 'Series'}`;
         text.append(name, meta); li.append(poster, text);
-        li.addEventListener('mousedown', event => event.preventDefault());  // Keep focus in the box.
-        li.addEventListener('click', () => open(t));
         return li;
-      }));
-      suggestionList.hidden = !titles.length; searchInput.setAttribute('aria-expanded', String(!!titles.length)); active = -1;
-      suggestionList._titles = titles;
+      });
+      if (shownPeople.length) {
+        const head = document.createElement('li'); head.className = 'suggestion-heading'; head.setAttribute('role', 'presentation'); head.textContent = 'People';
+        head.addEventListener('mousedown', event => event.preventDefault());
+        rows.push(head);
+        shownPeople.slice(0, 3).forEach((p, i) => {
+          const li = option(`suggestion-person-${i}`, () => { const overlay = document.getElementById('loading-overlay'); if (overlay) overlay.hidden = false; location.href = p.url; });
+          const face = document.createElement('span'); face.className = 'suggestion-poster suggestion-face'; face.textContent = p.name.slice(0, 1);
+          const text = document.createElement('span'); text.className = 'suggestion-text';
+          const name = document.createElement('span'); name.className = 'suggestion-title'; name.textContent = p.name;
+          const meta = document.createElement('span'); meta.className = 'suggestion-meta';
+          meta.textContent = [p.role === 'DIRECTOR' ? 'Director' : 'Actor', p.description].filter(Boolean).join(' · ');
+          text.append(name, meta); li.append(face, text);
+          rows.push(li);
+        });
+      }
+      suggestionList.replaceChildren(...rows);
+      const any = rows.length > 0;
+      suggestionList.hidden = !any; searchInput.setAttribute('aria-expanded', String(any)); active = -1;
     }
+    let peopleController = null;
     searchInput.addEventListener('input', () => {
-      clearTimeout(suggestTimer); suggestController?.abort();
+      clearTimeout(suggestTimer); suggestController?.abort(); peopleController?.abort();
       const q = searchInput.value.trim();
-      if (q.length < 2) { close(); return; }
+      if (q.length < 2) { shownTitles = []; shownPeople = []; close(); return; }
       suggestTimer = setTimeout(async () => {
-        suggestController = new AbortController();
-        try {
-          const response = await fetch(`/api/suggest?${new URLSearchParams({q})}`, {signal: suggestController.signal});
-          if (!response.ok) return;
-          const data = await response.json();
-          if (searchInput.value.trim() === q) show(data.titles || []);
-        } catch (_) { /* Typing on: suggestions are optional. */ }
+        suggestController = new AbortController(); peopleController = new AbortController();
+        const titles = fetch(`/api/suggest?${new URLSearchParams({q})}`, {signal: suggestController.signal})
+          .then(r => r.ok ? r.json() : {titles: []}).then(data => { if (searchInput.value.trim() === q) { shownTitles = data.titles || []; draw(); } });
+        const people = fetch(`/api/suggest-people?${new URLSearchParams({q})}`, {signal: peopleController.signal})
+          .then(r => r.ok ? r.json() : {people: []}).then(data => { if (searchInput.value.trim() === q) { shownPeople = data.people || []; draw(); } });
+        await Promise.allSettled([titles, people]);  // Typing on: suggestions are optional.
       }, 200);
     });
     searchInput.addEventListener('keydown', event => {
@@ -625,9 +649,9 @@
       if (event.key === 'ArrowDown') { event.preventDefault(); highlight(active + 1); }
       else if (event.key === 'ArrowUp') { event.preventDefault(); highlight(active - 1); }
       else if (event.key === 'Escape') close();
-      else if (event.key === 'Enter' && active >= 0) { event.preventDefault(); open(suggestionList._titles[active]); }
+      else if (event.key === 'Enter' && active >= 0) { event.preventDefault(); items()[active].click(); }
     });
-    searchInput.addEventListener('blur', () => { clearTimeout(suggestTimer); suggestController?.abort(); setTimeout(close, 100); });
+    searchInput.addEventListener('blur', () => { clearTimeout(suggestTimer); suggestController?.abort(); peopleController?.abort(); setTimeout(close, 100); });
     searchInput.form.addEventListener('submit', close);
   }
   if (!saved.saved) openPreferences();
