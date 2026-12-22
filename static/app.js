@@ -208,10 +208,17 @@
         if (actor.known_for && /^tt\d{7,12}$/.test(actor.known_for_imdb || '')) {
           const known = card.querySelector('.actor-known');
           const link = document.createElement('a'); link.className = 'known-title-link';
-          link.textContent = actor.known_for; link.title = `Known for ${actor.known_for}. Check availability`;
+          // "also Speed" / "as Jack Traven": "also" says this is another title, not this one.
+          const label = document.createElement('span'); label.className = 'known-label'; label.textContent = 'also ';
+          link.append(label, actor.known_for); link.title = `Also known for ${actor.known_for}. Check availability`;
           const params = new URLSearchParams({title:actor.known_for,type:'ANY',back:location.pathname+location.search+'#detail'});
           link.href = `/resolve/${encodeURIComponent(actor.known_for_imdb)}?${params}`;
           known.replaceChildren(link);
+          if (actor.known_role) {
+            const role = document.createElement('span'); role.className = 'known-role';
+            role.textContent = `as ${actor.known_role}`; role.title = `as ${actor.known_role} in ${actor.known_for}`;
+            known.append(role);
+          }
           known.hidden = false;
           attribution.hidden = false;
         }

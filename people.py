@@ -106,6 +106,39 @@ def _photo_credits(files):
     return result
 
 
+GENERIC_ROLES = {'additional voices', 'additional voice', 'various', 'various characters', 'uncredited', 'extra'}
+
+
+def _best_role(roles, title):
+    """One character name: the one named like the title (SpongeBob in "SpongeBob SquarePants"), else the first."""
+    names = sorted({r.strip()[:80] for r in roles if r and r.strip() and not re.fullmatch(r'Q[0-9]+', r.strip())
+                    and r.strip().casefold() not in GENERIC_ROLES})
+    if not names: return ''
+    title_words = set(re.findall(r'\w+', title.casefold()))
+    return max(names, key=lambda n: (n.casefold() == title.casefold(), len(set(re.findall(r'\w+', n.casefold())) & title_words), -len(n)))
+
+
+def _known_roles(pairs):
+    """Characters each actor played in their known-for title, from one small Wikidata query.
+
+    pairs: {(person entity, IMDb ID of the known-for title): title}. Returns {(entity, imdb): role}.
+    """
+    if not pairs: return {}
+    values = ' '.join(f'(wd:{entity} "{imdb}")' for entity, imdb in pairs)
+    rows = _sparql('''SELECT ?person ?knownImdb ?roleLabel ?roleText WHERE {
+      VALUES (?person ?knownImdb) { %s }
+      ?known wdt:P345 ?knownImdb; p:P161|p:P725 ?statement. ?statement ps:P161|ps:P725 ?person.
+      OPTIONAL { ?statement pq:P453 ?roleItem. ?roleItem rdfs:label ?roleLabel. FILTER(LANG(?roleLabel) IN ("en","mul")) }
+      OPTIONAL { ?statement pq:P4633 ?roleText. }
+    } LIMIT 500''' % values, timeout=15)
+    found = {}
+    for row in rows:
+        key = (_value(row, 'person').rsplit('/', 1)[-1], _value(row, 'knownImdb'))
+        if key in pairs:
+            found.setdefault(key, []).extend(r for r in (_value(row, 'roleLabel'), _value(row, 'roleText')) if r)
+    return {key: role for key, roles in found.items() if (role := _best_role(roles, pairs[key]))}
+
+
 def cast_details(node_id):
     credits = title_credits(node_id)
     imdb_id = credits.get('imdb_id') or ''
@@ -167,25 +200,34 @@ def cast_details(node_id):
                 work = _value(row,'knownLabel')[:200]
                 work_imdb = _value(row,'knownImdb')
                 if person is not None and work and re.fullmatch(r'tt[0-9]{7,12}',work_imdb) and work_imdb != imdb_id:
-                    try: person['works'][work_imdb] = {'title':work,'popularity':int(_value(row,'popularity') or 0)}
-                    except ValueError: pass
+                    try: popularity = int(_value(row,'popularity') or 0)
+                    except ValueError: continue
+                    person['works'][work_imdb] = {'title':work,'popularity':popularity}
         return candidates
     candidates = _cached(('cast-details',imdb_id),load)
     matches = []
     for actor in credits['cast'][:40]:
-        found = [p for p in candidates.values() if _name_key(actor['name']) in p['names']]
+        found = [(entity, p) for entity, p in candidates.items() if _name_key(actor['name']) in p['names']]
         if len(found) == 1:
-            person = found[0]
+            entity, person = found[0]
             works = person['works']
             known_id = sorted(works,key=lambda key:(-works[key]['popularity'],works[key]['title'],key))[0] if works else ''
             known = works[known_id]['title'] if known_id else ''
-            matches.append({'id':actor['id'], 'known_for':known, 'known_for_imdb':known_id, 'file':person['file']})
+            matches.append({'id':actor['id'], 'entity':entity, 'known_for':known, 'known_for_imdb':known_id, 'file':person['file']})
+    # Characters in the known-for titles: optional, so a failure only drops the "as …" line.
+    pairs = {(m['entity'], m['known_for_imdb']): m['known_for'] for m in matches if m['known_for_imdb']}
+    try:
+        roles = _cached(('cast-roles', imdb_id), lambda: _known_roles(pairs)) if pairs else {}
+    except MetadataUnavailable:
+        roles = {}
+    for m in matches:
+        m['known_role'] = roles.get((m['entity'], m['known_for_imdb']), '')
     files = sorted({p['file'] for p in matches if p['file']})
     try:
         photos = _cached(('cast-photos',imdb_id),lambda:_photo_credits(files)) if files else {}
     except MetadataUnavailable:
         photos = {}
-    return [dict(id=p['id'],known_for=p['known_for'],known_for_imdb=p['known_for_imdb'],**photos.get(p['file'],{})) for p in matches]
+    return [dict(id=p['id'],known_for=p['known_for'],known_for_imdb=p['known_for_imdb'],known_role=p['known_role'],**photos.get(p['file'],{})) for p in matches]
 
 
 def _person(credit, role):

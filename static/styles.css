@@ -333,7 +333,10 @@ summary::-webkit-details-marker { display: none; }
 .actor-text { min-width: 0; max-width: 100%; overflow-wrap: break-word; hyphens: auto; }
 .actor-known { display: block; margin-top: 2px; }
 .actor-known[hidden] { display: none; }
-.cast-preview .actor-known { max-width: 100%; margin-top: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cast-preview .actor-known { max-width: 100%; margin-top: 0; }
+.cast-preview .actor-known > * { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.known-role { display: block; color: var(--ink-mute); font-style: italic; }
+.known-label { color: var(--ink-mute); font-weight: 400; }
 .known-title-link { color: var(--ink-mute); font-size: 12px; text-decoration: none; }
 .person-link { display: inline-block; padding: 2px 0; color: var(--ink); font-weight: 500; text-decoration: none; }
 .person-link:hover, .known-title-link:hover { color: var(--accent); text-decoration: underline; }

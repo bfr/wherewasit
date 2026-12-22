@@ -114,6 +114,22 @@ class PeopleTest(unittest.TestCase):
         self.assertIn('selected_object_type=SHOW',response.location)
         self.assertIn('back=',response.location)
 
+    def test_best_role_prefers_the_title_character_and_skips_generic(self):
+        self.assertEqual(people._best_role(['Harold SquarePants','SpongeBob SquarePants','Gary'],'SpongeBob SquarePants'),'SpongeBob SquarePants')
+        self.assertEqual(people._best_role(['additional voices','Q123',''],'Tangled'),'')
+        self.assertEqual(people._best_role(['Neo'],'The Matrix'),'Neo')
+
+    def test_known_roles_match_pairs_and_ignore_others(self):
+        self.wiki.return_value=[
+            {'person':{'value':'http://www.wikidata.org/entity/Q43416'},'knownImdb':{'value':'tt0111257'},'roleLabel':{'value':'Jack Traven'}},
+            {'person':{'value':'http://www.wikidata.org/entity/Q43416'},'knownImdb':{'value':'tt0111257'},'roleText':{'value':'additional voices'}},
+            {'person':{'value':'http://www.wikidata.org/entity/Q1'},'knownImdb':{'value':'tt0000001'},'roleLabel':{'value':'Stranger'}}]
+        roles=people._known_roles({('Q43416','tt0111257'):'Speed'})
+        self.assertEqual(roles,{('Q43416','tt0111257'):'Jack Traven'})
+        query=self.wiki.call_args.args[0]
+        self.assertIn('(wd:Q43416 "tt0111257")',query); self.assertIn('pq:P453',query); self.assertIn('pq:P4633',query)
+        self.assertEqual(people._known_roles({}),{})
+
     def test_animated_titles_find_voice_actors(self):
         self.wiki.return_value=[]
         people.cast_details('tm10')
@@ -164,6 +180,7 @@ class CastDetailsTest(unittest.TestCase):
         self.credits = patch.object(people,'title_credits',return_value={
             'imdb_id':'tt0133093','cast':[{'id':'3036','name':'Keanu Reeves'}]}).start()
         self.wiki = patch.object(people,'_sparql').start()
+        self.roles = patch.object(people,'_known_roles',return_value={}).start()  # Roles have their own tests.
         self.original_photos = people._photo_credits
         self.photos = patch.object(people,'_photo_credits',return_value={
             'Keanu.jpg':{'photo':'https://thumb.wikimedia.org/example.jpg','photo_author':'Photographer',
@@ -201,6 +218,17 @@ class CastDetailsTest(unittest.TestCase):
                               [self.row(work='Other',popularity='100'),self.row(work='Another',popularity='2')]]
         self.assertEqual(people.cast_details('tm10')[0]['known_for'],'Other')
 
+    def test_known_role_follows_the_known_for_title(self):
+        self.wiki.side_effect=[[self.row()], [self.row(work='Speed',popularity='100',imdb='tt0111257')]]
+        self.roles.side_effect=lambda pairs: {key:'Jack Traven' for key in pairs}
+        actor=people.cast_details('tm10')[0]
+        self.assertEqual((actor['known_for'],actor['known_role']),('Speed','Jack Traven'))
+        self.assertEqual(list(self.roles.call_args.args[0].values()),['Speed'])
+        self.roles.side_effect=people.MetadataUnavailable('down'); people._CACHE.clear()
+        self.wiki.side_effect=[[self.row()], [self.row(work='Speed',popularity='100',imdb='tt0111257')]]
+        actor=people.cast_details('tm10')[0]
+        self.assertEqual((actor['known_for'],actor['known_role']),('Speed',''))  # Roles failing never hides the rest.
+
     def test_current_title_excluded_from_notable_works_by_imdb_identity(self):
         self.wiki.side_effect=[[self.row()], [self.row(work='The Matrix',popularity='200',imdb='tt0133093'),self.row()]]
         self.assertEqual(people.cast_details('tm10')[0]['known_for'],'Speed')
@@ -222,7 +250,7 @@ class CastDetailsTest(unittest.TestCase):
         self.wiki.side_effect=[[self.row()], [self.row()]]
         self.photos.side_effect=httpx.ReadTimeout('timeout')
         result=people.cast_details('tm10')
-        self.assertEqual(result,[{'id':'3036','known_for':'Speed','known_for_imdb':'tt0111257'}])
+        self.assertEqual(result,[{'id':'3036','known_for':'Speed','known_for_imdb':'tt0111257','known_role':''}])
 
     def test_known_for_without_valid_imdb_uses_linkable_fallback(self):
         self.wiki.side_effect=[[self.row()], [self.row(imdb='invalid')], [self.row(work='John Wick')]]
