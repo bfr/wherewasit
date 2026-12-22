@@ -194,51 +194,6 @@
       if (target.isConnected) target.textContent = 'IMDb: Not available · Rotten Tomatoes: Not available';
     }
   }
-  let portraitPeek;
-  function hidePortraitPeek() { portraitPeek?.remove(); portraitPeek = null; }
-  window.addEventListener('scroll', hidePortraitPeek, true);
-  window.addEventListener('resize', hidePortraitPeek);
-  function attachPortraitPreview(face, image, actor, name) {
-    const button = document.createElement('button');
-    button.type = 'button'; button.className = 'actor-photo-button';
-    button.setAttribute('aria-label', `Enlarge photo of ${name}`);
-    button.setAttribute('aria-haspopup', 'dialog');
-    face.replaceWith(button); button.append(face);
-    function peek() {
-      if (!image.complete || !image.naturalWidth) return;
-      hidePortraitPeek();
-      portraitPeek = document.createElement('div'); portraitPeek.className = 'portrait-peek';
-      portraitPeek.setAttribute('aria-hidden','true');
-      const enlarged = image.cloneNode(); enlarged.removeAttribute('loading');
-      portraitPeek.append(enlarged); document.body.append(portraitPeek);
-      const rect = button.getBoundingClientRect();
-      const width = portraitPeek.offsetWidth, height = portraitPeek.offsetHeight;
-      portraitPeek.style.left = `${Math.max(8,Math.min(rect.left,innerWidth-width-8))}px`;
-      portraitPeek.style.top = `${Math.max(8,rect.top-height-8 >= 8 ? rect.top-height-8 : Math.min(rect.bottom+8,innerHeight-height-8))}px`;
-    }
-    button.addEventListener('pointerenter', () => { if (matchMedia('(hover: hover) and (pointer: fine)').matches) peek(); });
-    button.addEventListener('pointerleave', hidePortraitPeek);
-    button.addEventListener('focus', peek);
-    button.addEventListener('blur', hidePortraitPeek);
-    button.addEventListener('keydown', event => { if (event.key === 'Escape') hidePortraitPeek(); });
-    button.addEventListener('click', () => {
-      hidePortraitPeek();
-      const modal = document.createElement('dialog'); modal.className = 'portrait-dialog';
-      modal.setAttribute('aria-label', `Portrait of ${name}`);
-      const close = document.createElement('button'); close.type = 'button'; close.className = 'portrait-close';
-      close.textContent = 'Close'; close.addEventListener('click', () => modal.close());
-      const enlarged = image.cloneNode(); enlarged.alt = name; enlarged.removeAttribute('loading');
-      enlarged.removeAttribute('width'); enlarged.removeAttribute('height');
-      const caption = document.createElement('p'); caption.textContent = name;
-      const credit = document.createElement('a'); credit.href = actor.photo_source;
-      credit.textContent = `${actor.photo_author} · ${actor.photo_license}`;
-      credit.target = '_blank'; credit.rel = 'noopener noreferrer';
-      modal.append(close,enlarged,caption,credit); document.body.append(modal);
-      modal.addEventListener('click', event => { if (event.target === modal) modal.close(); });
-      modal.addEventListener('close', () => { modal.remove(); hidePortraitPeek(); }, {once:true});
-      modal.showModal();
-    });
-  }
   async function loadActorDetails(target, nodeId) {
     try {
       const response = await fetch(`/api/cast-details/${encodeURIComponent(nodeId)}`, {cache:'no-store'});
@@ -265,8 +220,7 @@
           image.src = actor.photo; image.alt = ''; image.width = 72; image.height = 72;
           image.loading = 'lazy'; image.referrerPolicy = 'no-referrer';
           image.addEventListener('error', () => image.remove(), {once:true});
-          const face = card.querySelector('.actor-face'); face.append(image);
-          attachPortraitPreview(face,image,actor,name);
+          card.querySelector('.actor-face').append(image);
           const item = document.createElement('li');
           const source = document.createElement('a');
           source.href = actor.photo_source; source.textContent = `${name}: ${actor.photo_author}`;
@@ -302,10 +256,12 @@
     try {
       const params = new URLSearchParams({back: location.pathname + location.search + '#detail'});
       const response = await fetch(`/api/similar/${encodeURIComponent(nodeId)}?${params}`, {cache:'no-store'});
-      if (!response.ok) return;
+      if (!response.ok) throw new Error('Similar titles unavailable');
       const content = new DOMParser().parseFromString(await response.text(), 'text/html').querySelector('.similar-content');
       if (content && target.isConnected) target.replaceChildren(content);
-    } catch (_) { /* Optional: the page works without it. */ }
+    } catch (_) {
+      if (target.isConnected) { target.textContent = 'Similar titles temporarily unavailable.'; target.dataset.similarPending = nodeId; }  // Retry on next open.
+    }
   }
   async function loadCredits(root = document) {
     const target = root.querySelector('[data-credits-pending]');
@@ -356,7 +312,7 @@
         replacement?.focus({preventScroll:true});
       }
       history.replaceState(null, '', url);
-      loadCredits(next); loadSimilar(next); loadEpisodes(next);
+      loadCredits(next); loadEpisodes(next);
       document.getElementById('filter-status').textContent = '';
     } catch (error) {
       if (error.name === 'AbortError' || revision !== filterRevision) return;
@@ -464,7 +420,11 @@
   updateInstall();
   updateSummary(); syncPills();
   loadRatings();
-  loadCredits(); loadSimilar(); loadEpisodes();
+  loadCredits(); loadEpisodes();
+  // "Similar titles and other fun" loads when first opened. (toggle does not bubble.)
+  document.addEventListener('toggle', event => {
+    if (event.target.matches?.('details.extras') && event.target.open) loadSimilar(event.target);
+  }, true);
 
   // ── Search suggestions while typing ──
   const searchInput = document.querySelector('.search input[name="title"]');

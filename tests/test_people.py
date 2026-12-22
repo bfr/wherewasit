@@ -114,13 +114,22 @@ class PeopleTest(unittest.TestCase):
         self.assertIn('selected_object_type=SHOW',response.location)
         self.assertIn('back=',response.location)
 
+    def test_face_and_name_both_open_the_actor_page(self):
+        self.graph.return_value={'node':title(credits=[credit()])}
+        html=self.client.get('/api/credits/tm10').get_data(as_text=True)
+        card=html[html.index('data-actor-id="3036"'):]
+        face=card[card.index('class="actor-face"'):]; name=card[card.index('class="person-link"'):]
+        href=lambda part: part[part.index('href="')+6:part.index('"',part.index('href="')+6)]
+        self.assertEqual(href(face),href(name)); self.assertIn('/people/justwatch/3036',href(face))
+        self.assertIn('tabindex="-1"',face[:200])  # One stop for keyboard and screen readers: the name.
+
     def test_long_crew_lists_show_three_then_the_rest_on_demand(self):
         directors=[credit(str(9000+i),f'Director {i}','DIRECTOR','') for i in range(7)]
         self.graph.return_value={'node':title('ts1',credits=[credit()]+directors)}
         html=self.client.get('/api/credits/ts1').get_data(as_text=True)
         line=html[html.index('class="crew-line"'):html.index('</p>',html.index('class="crew-line"'))]
         self.assertIn('Director 2',line);self.assertNotIn('Director 3',line);self.assertIn('+4 more',line)
-        self.assertIn('All crew',html)
+        self.assertIn('Full crew',html)
         full=html[html.index('class="crew-full"'):]
         self.assertIn('Director 6',full)
 

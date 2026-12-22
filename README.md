@@ -30,7 +30,7 @@ First setup suggests a country without asking for location: the device time zone
 
 ## Suggestions and similar titles
 
-Typing two or more letters in the search box suggests up to six titles (JustWatch search, cached for 10 minutes per query); choosing one opens it directly, and Enter without a choice still runs a full search. Arrow keys, Enter and Escape work in the list. Each title page ends with "More like this", JustWatch's similar titles (cached for 24 hours), loaded after the page so it never delays availability.
+Typing two or more letters in the search box suggests up to six titles (JustWatch search, cached for 10 minutes per query); choosing one opens it directly, and Enter without a choice still runs a full search. Arrow keys, Enter and Escape work in the list. "Similar titles and other fun", next to the full cast link, opens "More like this": JustWatch's similar titles (cached for 24 hours), fetched on first open.
 
 ## Series episodes
 

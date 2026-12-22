@@ -51,15 +51,21 @@ class SimilarTest(unittest.TestCase):
             html = self.client.get('/api/similar/tm12?back=https://evil.example/').get_data(as_text=True)
         self.assertNotIn('evil.example', html)
 
-    def test_no_similar_titles_shows_nothing(self):
+    def test_no_similar_titles_says_so(self):
         with self.similar([]):
             html = self.client.get('/api/similar/tm10').get_data(as_text=True)
-        self.assertNotIn('More like this', html)
+        self.assertNotIn('More like this', html); self.assertIn('No similar titles found', html)
 
-    def test_title_page_loads_similar_later(self):
+    def test_similar_titles_wait_behind_a_toggle_by_the_cast(self):
+        credits = {'cast': [], 'directors': [], 'writers': [], 'writers_status': 'ok', 'is_series': False, 'imdb_id': ''}
+        with patch.object(people, 'title_credits', return_value=credits):
+            html = self.client.get('/api/credits/tm10').get_data(as_text=True)
+        toggle = html[html.index('class="more-cast extras"'):]
+        self.assertIn('Similar titles and other fun', toggle)
+        self.assertIn('data-similar-pending="tm10"', toggle)
         with patch.object(module, 'fetch_offers', return_value={}), patch.object(module, '_original_language', return_value=None):
-            html = self.client.get('/?action=availability&selected_node_id=tm10&selected_title=The+Matrix').get_data(as_text=True)
-        self.assertIn('data-similar-pending="tm10"', html)
+            page = self.client.get('/?action=availability&selected_node_id=tm10&selected_title=The+Matrix').get_data(as_text=True)
+        self.assertNotIn('data-similar-pending', page)  # No strip at the bottom any more.
 
 
 class SuggestTest(unittest.TestCase):
