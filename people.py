@@ -548,6 +548,34 @@ def warning_badges(node_ids, chosen):
     return badges
 
 
+def warning_check(node_ids, chosen, answer):
+    """Each listed title against the chosen warnings: {node_id: {'status': 'pass'|'fail'|'unknown', 'hits': [...]}}.
+
+    answer 'No' (not in it): fail if any chosen warning is voted Yes, pass if all are voted No.
+    answer 'Yes' (in it): fail if any is voted No, pass if all are voted Yes. Otherwise unknown:
+    mixed or too few votes, which does not mean the content is absent.
+    """
+    other = 'Yes' if answer == 'No' else 'No'
+    results = {}
+    for node_id in list(dict.fromkeys(node_ids))[:8]:
+        try:
+            found = content_warnings(node_id, chosen)
+        except (MetadataUnavailable, ValueError):
+            continue
+        if not found or not found.get('found'):
+            results[node_id] = {'status': 'unknown', 'hits': [], 'note': 'not on DoesTheDogDie'}
+            continue
+        answers = [(m.get('name') or m['question'], m['answer']) for m in found['mine']]
+        hits = [name for name, a in answers if a == other]
+        if hits: status = 'fail'
+        # Pass only when every chosen warning has a clear answer: no votes is not a "no".
+        elif len(answers) == len(set(chosen)) and all(a == answer for _, a in answers): status = 'pass'
+        else: status = 'unknown'
+        results[node_id] = {'status': status, 'hits': hits,
+                            'note': '' if status != 'unknown' else 'mixed or too few votes'}
+    return results
+
+
 ORIGIN_QUERY = '''query Origin($id:ID!) { node(id:$id) {
   ... on Movie { content(country:US,language:en) { productionCountries externalIds { imdbId } } }
   ... on Show { content(country:US,language:en) { productionCountries externalIds { imdbId } } }

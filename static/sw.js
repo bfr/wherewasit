@@ -5,7 +5,7 @@
 //   - Same-origin assets: network-first with offline fallback
 //   - Cross-origin fonts/cdn: stale-while-revalidate
 
-const VERSION = "msno-v63";
+const VERSION = "msno-v64";
 const SHELL_CACHE = `${VERSION}-shell`;
 const RUNTIME_CACHE = `${VERSION}-runtime`;
 const HTML_CACHE = `${VERSION}-html`;

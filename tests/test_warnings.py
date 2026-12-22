@@ -115,17 +115,51 @@ class BadgesAndCheckedTest(WarningsTest):
         self.dtdd.side_effect = people.httpx.ConnectError('down')
         self.assertEqual(self.client.get('/api/warning-badges?ids=tm10').get_json(), {'badges': {}})
 
-    def test_checked_page_lists_matches_with_credit(self):
-        self.save([155])
-        found = [{'node_id': 'tm10', 'title': 'The Matrix', 'year': 1999, 'kind': 'MOVIE', 'poster': None, 'yes': 47, 'no': 9, 'level': ''}]
+    def test_warning_only_search_lists_checked_titles(self):
+        found = [{'node_id': 'tm10', 'title': 'The Matrix', 'year': 1999, 'kind': 'MOVIE', 'poster': None,
+                  'votes': [{'name': 'there are spiders', 'yes': 47, 'no': 9}]}]
         with patch.object(module.store, 'enabled', return_value=True), \
              patch.object(module.store, 'checked_titles', return_value=(found, 3)) as query:
-            html = self.client.get('/checked?topic=155&answer=Yes').get_data(as_text=True)
-            query.assert_called_once_with(155, 'Yes')
-            self.assertIn('The Matrix', html); self.assertIn('1 of 3 checked titles', html)
-            self.assertIn('Powered by DoesTheDogDie.com', html); self.assertIn('47 yes · 9 no', html)
-            self.client.get('/checked?topic=x&answer=Maybe'); query.assert_called_with(153, 'No')  # Odd input: safe defaults.
-        self.assertIn('needs content warnings and the database', self.client.get('/checked').get_data(as_text=True))
+            html = self.client.get('/?action=search&title=&topic=155&topic=153&answer=Yes').get_data(as_text=True)
+            query.assert_called_once_with([155, 153], 'Yes')
+            self.assertIn('Checked titles', html); self.assertIn('1 of 3 checked here', html)
+            self.assertIn('The Matrix', html); self.assertIn('there are spiders: 47 yes · 9 no', html)
+            query.return_value = ([], 3)
+            self.assertIn('None of the 3 titles checked here match', self.client.get('/?action=search&topic=155').get_data(as_text=True))
+            query.assert_called_with([155], 'No')  # Default: not in it.
+        html = self.client.get('/?action=search&topic=155').get_data(as_text=True)
+        self.assertIn('needs the database', html)  # Database off.
+
+    def test_old_link_redirects_to_the_main_search(self):
+        response = self.client.get('/checked?topic=153&answer=Yes')
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('action=search', response.location); self.assertIn('topic=153', response.location)
+        self.assertTrue(self.client.get('/checked').location.endswith('/'))
+
+    def test_title_search_with_warnings_is_filtered_after_load(self):
+        entries = [type('E', (), {'entry_id': 'tm10', 'object_id': 10, 'title': 'The Matrix', 'release_year': 1999, 'object_type': 'MOVIE',
+                                  'poster': '', 'short_description': '', 'imdb_id': 'tt0133093', 'url': '', 'scoring': None})()]
+        with patch.object(module, 'search', return_value=entries):
+            html = self.client.get('/?action=search&title=matrix&topic=155&answer=No').get_data(as_text=True)
+        self.assertIn('data-warning-filter="{&#34;answer&#34;: &#34;No&#34;, &#34;topics&#34;: [155]}"', html)
+        self.assertIn('data-warning-check="tm10"', html)
+        self.assertNotIn('placeholder="Search a film or series" value="matrix" required', html)  # Title optional with warnings.
+
+    def test_warning_check_passes_fails_and_unsure(self):
+        params = 'ids=tm10,tm11&topic=153&topic=165'
+        # Fixture: a dog dies 4/59 (No); spiders 47/9 (Yes) for every title. Topic 165 is not in the fixture: unsure.
+        results = self.client.get(f'/api/warning-check?{params}&answer=No').get_json()['results']
+        self.assertEqual(results['tm10']['status'], 'unknown')
+        results = self.client.get('/api/warning-check?ids=tm10&topic=155&topic=153&answer=No').get_json()['results']
+        self.assertEqual(results['tm10'], {'status': 'fail', 'hits': ['there are spiders'], 'note': ''})
+        results = self.client.get('/api/warning-check?ids=tm10&topic=153&answer=No').get_json()['results']
+        self.assertEqual(results['tm10']['status'], 'pass')
+        results = self.client.get('/api/warning-check?ids=tm10&topic=153&answer=Yes').get_json()['results']
+        self.assertEqual(results['tm10']['status'], 'fail')
+        self.ids.return_value = {'countries': [], 'imdb_id': 'tt9999999'}; people._CACHE.clear()
+        results = self.client.get('/api/warning-check?ids=tm12&topic=153').get_json()['results']
+        self.assertEqual(results['tm12']['note'], 'not on DoesTheDogDie')
+        self.assertEqual(self.client.get('/api/warning-check?ids=tm10').get_json(), {'results': {}})  # Nothing chosen.
 
 
 class QuotaTest(unittest.TestCase):

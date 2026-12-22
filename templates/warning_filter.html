@@ -1,0 +1,23 @@
+{# "Search by content warning": a searchable multi-select of DoesTheDogDie topics, part of the main
+   search form (#search-form). With a title, it filters the results; without one, it searches titles
+   checked here. Needs warning-filter.js. #}
+<details class="warning-filter"{% if warning_topics %} open{% endif %}>
+  <summary>Search by content warning{% if warning_topics %} · {{ warning_topics|length }} chosen{% endif %}</summary>
+  <div class="warning-filter-form" data-selected="{{ (warning_topics or [])|tojson|forceescape }}"
+       data-picks="{{ preferences.get('warnings', [])|tojson|forceescape }}">
+    <div class="wf-chosen" aria-live="polite"></div>
+    <div class="wf-box">
+      <input class="wf-search" type="search" placeholder="Find a warning: dog dies, spiders, …" autocomplete="off"
+             role="combobox" aria-autocomplete="list" aria-expanded="false" aria-label="Find a content warning" />
+      <ul class="wf-options" role="listbox" aria-label="Content warnings" hidden></ul>
+    </div>
+    <fieldset class="wf-answer">
+      <legend>Show titles where these are</legend>
+      {% set current = warning_answer or 'No' %}
+      <label class="pill checkbox-pill{% if current == 'No' %} on{% endif %}"><input form="search-form" type="radio" name="answer" value="No" {% if current == 'No' %}checked{% endif %} />Not in it</label>
+      <label class="pill checkbox-pill{% if current == 'Yes' %} on{% endif %}"><input form="search-form" type="radio" name="answer" value="Yes" {% if current == 'Yes' %}checked{% endif %} />In it</label>
+    </fieldset>
+    <p class="credits-note">Then search: with a title, results are filtered; with no title, it lists titles whose warnings were checked here in the last week.
+      Community votes, which may be incomplete. <a href="https://www.doesthedogdie.com" target="_blank" rel="noopener noreferrer">Powered by DoesTheDogDie.com</a></p>
+  </div>
+</details>

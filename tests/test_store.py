@@ -67,11 +67,12 @@ class StoreTest(unittest.TestCase):
         store.save(('warnings', 'tt0111257'), verdicts('No'), 3600)
         store.save(('warnings', 'tt0000003'), verdicts('Yes'), 0.01)  # Expired: not listed.
         store.save(('similar', 'tm10'), [], 3600); store.flush(); time.sleep(0.05)
-        titles, total = store.checked_titles(153, 'No')
+        titles, total = store.checked_titles([153], 'No')
         self.assertEqual([t['title'] for t in titles], ['Speed', 'The Matrix']); self.assertEqual(total, 2)
-        self.assertEqual(titles[0]['no'], 9)
-        self.assertEqual(store.checked_titles(153, 'Yes'), ([], 2))
-        self.assertEqual(store.checked_titles(999, 'No'), ([], 2))
+        self.assertEqual(titles[0]['votes'], [{'name': 'a dog dies', 'yes': 1, 'no': 9}])
+        self.assertEqual(store.checked_titles([153], 'Yes'), ([], 2))
+        self.assertEqual(store.checked_titles([153, 999], 'No'), ([], 2))  # All chosen must match.
+        self.assertEqual(store.checked_titles([], 'No'), ([], 0))
 
     def test_down_database_falls_back_quickly(self):
         store.close()

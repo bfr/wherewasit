@@ -151,20 +151,25 @@ def search_titles(text, limit=8):
     return [dict(zip(('node_id', 'title', 'year', 'kind', 'poster', 'description'), r)) for r in rows or []]
 
 
-def checked_titles(topic_id, answer, limit=60):
-    """Titles whose cached content warnings answer topic_id with answer (Yes, No or Mixed).
+def checked_titles(topic_ids, answer, limit=60):
+    """Titles whose cached content warnings answer every one of topic_ids with answer (Yes, No or Mixed).
 
-    Only titles someone opened here recently: their warnings are cached a week, never fetched ahead.
-    Returns (titles, how many titles have cached warnings at all).
+    Only titles checked here recently: their warnings are cached a week, never fetched ahead.
+    Returns (titles, how many titles have cached warnings at all). Each title lists its votes per topic.
     """
-    topic = str(int(topic_id))
+    topics = [str(int(t)) for t in list(dict.fromkeys(topic_ids))[:10]]
+    if not topics:
+        return [], 0
+    params = {'a': answer, 'n': limit}
+    conditions = []
+    for i, topic in enumerate(topics):
+        params[f't{i}'] = topic
+        conditions.append(f"c.value->'verdicts'->%(t{i})s->>'answer' = %(a)s")
     def work(conn):
-        rows = conn.execute(f'''SELECT DISTINCT ON (t.node_id) t.node_id, t.title, t.year, t.kind, t.poster,
-              (c.value->'verdicts'->%(t)s->>'yes')::int, (c.value->'verdicts'->%(t)s->>'no')::int,
-              c.value->'verdicts'->%(t)s->>'level'
+        rows = conn.execute(f'''SELECT DISTINCT ON (t.node_id) t.node_id, t.title, t.year, t.kind, t.poster, c.value->'verdicts'
             FROM {SCHEMA}.cache c JOIN {SCHEMA}.titles t ON t.imdb_id = (c.key::jsonb->>0)
-            WHERE c.kind = 'warnings' AND c.expires_at > now() AND c.value->'verdicts'->%(t)s->>'answer' = %(a)s
-            ORDER BY t.node_id LIMIT %(n)s''', {'t': topic, 'a': answer, 'n': limit}).fetchall()
+            WHERE c.kind = 'warnings' AND c.expires_at > now() AND {' AND '.join(conditions)}
+            ORDER BY t.node_id LIMIT %(n)s''', params).fetchall()
         total = conn.execute(f'''SELECT count(*) FROM {SCHEMA}.cache WHERE kind = 'warnings' AND expires_at > now()
             AND (value->>'found')::boolean''').fetchone()[0]
         return rows, total
@@ -172,7 +177,10 @@ def checked_titles(topic_id, answer, limit=60):
     if not found:
         return [], 0
     rows, total = found
-    titles = [dict(zip(('node_id', 'title', 'year', 'kind', 'poster', 'yes', 'no', 'level'), r)) for r in rows]
+    titles = []
+    for node_id, title, year, kind, poster, verdicts in rows:
+        votes = [{'name': verdicts[t].get('name', ''), 'yes': verdicts[t].get('yes'), 'no': verdicts[t].get('no')} for t in topics]
+        titles.append({'node_id': node_id, 'title': title, 'year': year, 'kind': kind, 'poster': poster, 'votes': votes})
     return sorted(titles, key=lambda t: t['title'].casefold()), total
 
 

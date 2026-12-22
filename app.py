@@ -506,26 +506,33 @@ def warning_badges():
     return response
 
 
+def _warning_search_args(args):
+    """Chosen content-warning topic IDs (at most 10) and the answer wanted (No: not in it, Yes: in it)."""
+    chosen = []
+    for value in args.getlist("topic")[:10]:
+        if value.isdigit() and 0 < int(value) < 100000 and int(value) not in chosen:
+            chosen.append(int(value))
+    answer = args.get("answer", "No")
+    return chosen, (answer if answer in {"Yes", "No"} else "No")
+
+
 @app.route("/checked")
 def checked_titles():
-    """Titles checked here recently, found by one content warning."""
-    try:
-        topics = people.warning_topics() if people.warnings_enabled() else []
-    except people.MetadataUnavailable:
-        topics = []
-    picks = session.get("preferences", {}).get("warnings", [])
-    try:
-        topic_id = int(request.args.get("topic") or (picks[0] if picks else 153))
-    except ValueError:
-        topic_id = 153  # "a dog dies"
-    answer = request.args.get("answer", "No")
-    answer = answer if answer in {"Yes", "No", "Mixed"} else "No"
-    titles, total = store.checked_titles(topic_id, answer) if store.enabled() else ([], 0)
-    names = {t["id"]: t for t in topics}
-    return render_template("checked.html", topics=topics, picks=[names[i] for i in picks if i in names],
-                           topic_id=topic_id, topic=names.get(topic_id), answer=answer, titles=titles, total=total,
-                           enabled=store.enabled() and people.warnings_enabled(),
-                           back_url=request.full_path.rstrip("?"))
+    """Old link: the warning search is part of the main search now."""
+    chosen, answer = _warning_search_args(request.args)
+    return redirect(url_for("index", action="search", topic=chosen, answer=answer) if chosen else url_for("index"))
+
+
+@app.route("/api/warning-check")
+def warning_check():
+    """Check listed titles against chosen warnings: pass, fail, or unknown (mixed or too few votes)."""
+    chosen, answer = _warning_search_args(request.args)
+    ids = [i for i in request.args.get("ids", "").split(",") if re.fullmatch(r"(?:tm|ts)[0-9]{1,12}", i)][:8]
+    if not chosen or not people.warnings_enabled():
+        return jsonify(results={})
+    response = jsonify(results=people.warning_check(ids, chosen, answer))
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.route("/api/warning-topics")
@@ -1117,7 +1124,8 @@ def preference_context():
             "install_token": install_token(),
             "language_names": LANGUAGE_NAMES, "language_name": lambda code: DISPLAY_LANGUAGE_NAMES.get(code.upper(), code),
             "language_choices": sorted(LANGUAGE_NAMES.items(), key=lambda item: (item[0] not in {"FI", "EN", "SV"}, item[1])),
-            "preference_countries": COUNTRY_NAMES, "warnings_enabled": people.warnings_enabled()}
+            "preference_countries": COUNTRY_NAMES, "warnings_enabled": people.warnings_enabled(),
+            "warning_search_enabled": people.warnings_enabled() and store.enabled()}
 
 
 @app.route("/preferences", methods=["POST"])
@@ -1326,8 +1334,22 @@ def index():
         context["search_country"] = DEFAULT_SEARCH_COUNTRY
         context["language"] = DEFAULT_LANGUAGE
         action = request.args.get("action", "").strip()
+        context["warning_topics"], context["warning_answer"] = _warning_search_args(request.args)
         try:
-            if action == "search" and context["title_query"]:
+            if action == "search" and not context["title_query"] and context["warning_topics"]:
+                # Warnings alone: titles whose warnings were checked here recently.
+                if not (people.warnings_enabled() and store.enabled()):
+                    raise ValueError("Searching by content warning alone needs the database. Add a title to filter its results.")
+                found, total = store.checked_titles(context["warning_topics"], context["warning_answer"])
+                context["checked_total"] = total
+                context["results"] = [{"index": i, "title": t["title"], "year": t["year"] or "", "object_type": t["kind"],
+                                       "poster_url": t["poster"] or "", "description": "", "entry_id": t["node_id"],
+                                       "object_id": "", "node_id": t["node_id"], "votes": t["votes"]}
+                                      for i, t in enumerate(found, start=1)]
+                if not found:
+                    raise ValueError(f"None of the {total} titles checked here match. Search a title to check more."
+                                     if total else "No titles checked yet. Search a title with warnings chosen to check its results.")
+            elif action == "search" and context["title_query"]:
                 entries = search(
                     title=context["title_query"],
                     country=context["search_country"],
