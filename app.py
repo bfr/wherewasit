@@ -343,6 +343,7 @@ def title_people(node_id):
     except people.MetadataUnavailable:
         return jsonify(error="Cast and crew temporarily unavailable."), 503
     response = app.make_response(render_template("credits.html", credits=credits, node_id=node_id,
+                        warnings_enabled=people.warnings_enabled(),
                         return_to=_local_return(request.args.get("return_to"))))
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -389,6 +390,30 @@ def title_facts(node_id):
     response = app.make_response(render_template("facts.html", facts=facts))
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+@app.route("/api/warnings/<node_id>")
+def content_warnings(node_id):
+    """Community content warnings (DoesTheDogDie), loaded when their toggle opens."""
+    try:
+        warnings = people.content_warnings(node_id, session.get("preferences", {}).get("warnings", []))
+    except ValueError:
+        return jsonify(error="Invalid title."), 400
+    except people.MetadataUnavailable:
+        return jsonify(error="Content warnings temporarily unavailable."), 503
+    response = app.make_response(render_template("warnings.html", warnings=warnings))
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/api/warning-topics")
+def warning_topics():
+    """All content-warning topics, for the searchable list in preferences."""
+    try:
+        topics = people.warning_topics()
+    except people.MetadataUnavailable:
+        return jsonify(topics=[], error="Content warning topics temporarily unavailable."), 503
+    return jsonify(topics=topics)
 
 
 _SUGGESTIONS: dict[str, tuple[float, list]] = {}
@@ -962,7 +987,7 @@ def preference_context():
             "install_token": install_token(),
             "language_names": LANGUAGE_NAMES, "language_name": lambda code: DISPLAY_LANGUAGE_NAMES.get(code.upper(), code),
             "language_choices": sorted(LANGUAGE_NAMES.items(), key=lambda item: (item[0] not in {"FI", "EN", "SV"}, item[1])),
-            "preference_countries": COUNTRY_NAMES}
+            "preference_countries": COUNTRY_NAMES, "warnings_enabled": people.warnings_enabled()}
 
 
 @app.route("/preferences", methods=["POST"])
@@ -997,6 +1022,13 @@ def clean_preferences(data) -> tuple[dict | None, str | None]:
         result[key] = list(dict.fromkeys(v.upper() if key != "services" else v for v in values))
     if sum(len(v.encode("utf-8")) for key in ("audio", "subtitles", "services") for v in result[key]) > 2000:
         return None, "Too many preferences. Please select fewer services."
+    # Content-warning topics (DoesTheDogDie IDs) to list first on every title.
+    warnings = data.get("warnings", [])
+    if not isinstance(warnings, list) or len(warnings) > 100 or any(
+            not isinstance(v, int) or isinstance(v, bool) or not 0 < v < 100000 for v in warnings):
+        return None, "Invalid content warnings."
+    if warnings:  # Stored only when picked, so other preferences and old start links stay as they were.
+        result["warnings"] = list(dict.fromkeys(warnings))
     return result, None
 
 

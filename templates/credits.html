@@ -31,6 +31,12 @@
     {% endif %}
     {% if credits.is_series %}<p class="credits-note">Series credits may vary by episode.</p>{% endif %}
     <div class="title-facts" data-facts-pending="{{ node_id }}" hidden></div>
+    {% if warnings_enabled %}
+    {# Warnings spoil plots, so they sit behind their own tap and load only then. #}
+    <details class="more-cast content-warnings" data-keep="warnings"><summary>Content warnings · may spoil</summary>
+      <div data-warnings-pending="{{ node_id }}"><p class="credit-missing">Loading content warnings…</p></div>
+    </details>
+    {% endif %}
     <div class="photo-credits" hidden><p>Known-for titles are not a definitive popularity ranking. Portraits cropped to fit.</p><ul></ul></div>
   </details>
 </div>

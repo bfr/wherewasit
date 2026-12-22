@@ -11,6 +11,10 @@
   const names = new Intl.DisplayNames(['en'], {type: 'language'});
   const languageName = code => { try { return names.of(code.toLowerCase()) || code; } catch { return code; } };
   let chosenServices = new Set();
+  // Content-warning topics (DoesTheDogDie IDs). The list loads when preferences first open.
+  const warningBox = document.getElementById('preference-warnings');
+  let chosenWarnings = new Set();
+  let warningTopics = null;
   let catalogs = new Map();
   let catalogRevision = 0;
   let filterRevision = 0;
@@ -56,6 +60,47 @@
       });
     });
     syncPills(serviceBox);
+  }
+  function drawWarnings() {
+    if (!warningBox) return;
+    const status = document.getElementById('warning-status');
+    if (!warningTopics) return;
+    const words = document.getElementById('warning-search').value.toLowerCase().split(/\s+/).filter(Boolean);
+    const hit = t => words.every(w => `${t.name} ${t.question} ${t.category} ${t.keywords}`.toLowerCase().includes(w));
+    const chosen = warningTopics.filter(t => chosenWarnings.has(t.id));
+    // Without a search: your picks, then every topic by category. With one: only matches.
+    const groups = new Map();
+    if (!words.length && chosen.length) groups.set('Your picks', chosen);
+    warningTopics.filter(hit).forEach(t => { if (!groups.has(t.category)) groups.set(t.category, []); groups.get(t.category).push(t); });
+    warningBox.replaceChildren();
+    groups.forEach((topics, heading) => {
+      const h = document.createElement('h3'); h.textContent = heading; warningBox.append(h);
+      topics.forEach(topic => {
+        const label = document.createElement('label'); label.className = 'pill checkbox-pill'; label.title = topic.question;
+        const input = document.createElement('input'); input.type = 'checkbox'; input.value = topic.id;
+        input.checked = chosenWarnings.has(topic.id);
+        input.addEventListener('change', () => {
+          if (input.checked) chosenWarnings.add(topic.id); else chosenWarnings.delete(topic.id);
+          warningBox.querySelectorAll(`input[value="${topic.id}"]`).forEach(el => { el.checked = input.checked; });
+          syncPills(warningBox); status.textContent = `${chosenWarnings.size} picked.`;
+        });
+        label.append(input, document.createTextNode(topic.name)); warningBox.append(label);
+      });
+    });
+    if (!groups.size) status.textContent = 'No topics match.';
+    else status.textContent = chosenWarnings.size ? `${chosenWarnings.size} picked.` : 'Nothing picked yet.';
+    syncPills(warningBox);
+  }
+  async function loadWarningTopics() {
+    if (!warningBox || warningTopics) return drawWarnings();
+    const status = document.getElementById('warning-status');
+    status.textContent = 'Loading topics…';
+    try {
+      const response = await fetch('/api/warning-topics');
+      if (!response.ok) throw new Error();
+      warningTopics = (await response.json()).topics;
+      drawWarnings();
+    } catch (_) { status.textContent = 'Could not load topics. Your picks are kept.'; }
   }
   async function loadCatalog() {
     const revision = ++catalogRevision;
@@ -113,6 +158,8 @@
     if (!saved.saved) suggestCountry();
     catalogCountry.value = country.value;
     chosenServices = new Set(preferences.services || []);
+    chosenWarnings = new Set(preferences.warnings || []);
+    const warningSearch = document.getElementById('warning-search'); if (warningSearch) warningSearch.value = '';
     ['audio', 'subtitles'].forEach(group => {
       const values = preferences[group] || [];
       form.querySelectorAll(`input[name="${group}"]`).forEach(el => {el.checked = values.includes(el.value);});
@@ -120,8 +167,9 @@
     });
     document.getElementById('service-search').value = '';
     document.getElementById('import-hint').hidden = true;
-    syncPills(form); drawServices(); dialog.showModal(); loadCatalog();
+    syncPills(form); drawServices(); dialog.showModal(); loadCatalog(); loadWarningTopics();
   }
+  document.getElementById('warning-search')?.addEventListener('input', drawWarnings);
   country.addEventListener('change', () => { catalogCountry.value = country.value; loadCatalog(); });
   catalogCountry.addEventListener('change', loadCatalog);
   document.getElementById('service-search').addEventListener('input', drawServices);
@@ -153,7 +201,7 @@
   document.getElementById('cancel-preferences').addEventListener('click', async () => {
     if (saved.saved) { dialog.close(); return; }
     // Skipping setup is explicit: any languages, no owned services.
-    await savePreferences({country:country.value, audio:[], subtitles:[], services:[]});
+    await savePreferences({country:country.value, audio:[], subtitles:[], services:[], warnings:[]});
   });
   async function savePreferences(values) {
     const button = form.querySelector('[type="submit"]'); button.disabled = true;
@@ -174,7 +222,7 @@
   }
   form.addEventListener('submit', event => {
     event.preventDefault();
-    savePreferences({country:country.value, audio:selection('audio'), subtitles:selection('subtitles'), services:[...chosenServices]});
+    savePreferences({country:country.value, audio:selection('audio'), subtitles:selection('subtitles'), services:[...chosenServices], warnings:[...chosenWarnings]});
   });
 
   const FILTER_KEYS = ['monetizations', 'audio_languages', 'subtitle_languages', 'services', 'only_owned', 'audio_only', 'subtitles_only', 'services_only', 'filters_applied'];
@@ -282,6 +330,20 @@
       if (content && content.children.length && target.isConnected) { target.replaceChildren(content); target.hidden = false; }
     } catch (_) {
       if (target.isConnected) target.dataset.factsPending = nodeId;  // Optional: stays hidden, retried on next open.
+    }
+  }
+  async function loadWarnings(root = document) {
+    const target = root.querySelector('[data-warnings-pending]');
+    if (!target) return;
+    const nodeId = target.dataset.warningsPending;
+    delete target.dataset.warningsPending;
+    try {
+      const response = await fetch(`/api/warnings/${encodeURIComponent(nodeId)}`, {cache:'no-store'});
+      if (!response.ok) throw new Error('Content warnings unavailable');
+      const content = new DOMParser().parseFromString(await response.text(), 'text/html').querySelector('.warnings-content');
+      if (content && target.isConnected) target.replaceChildren(content);
+    } catch (_) {
+      if (target.isConnected) { target.textContent = 'Content warnings temporarily unavailable.'; target.dataset.warningsPending = nodeId; }  // Retry on next open.
     }
   }
   async function loadCredits(root = document) {
@@ -445,6 +507,7 @@
   // "Similar titles, full cast and other fun" loads when first opened. (toggle does not bubble.)
   document.addEventListener('toggle', event => {
     if (event.target.matches?.('details.extras') && event.target.open) { loadSimilar(event.target); loadFacts(event.target); }
+    if (event.target.matches?.('details.content-warnings') && event.target.open) loadWarnings(event.target);
   }, true);
 
   // ── Search suggestions while typing ──

@@ -11,3 +11,5 @@ services:
         sync: false
       - key: MSNO_SECRET_KEY
         generateValue: true
+      - key: DTDD_API_KEY  # DoesTheDogDie content warnings; the section is hidden without it.
+        sync: false

@@ -40,6 +40,16 @@
       <div id="catalog-status" role="status"></div>
       <div id="preference-services" class="service-choices"></div>
     </fieldset>
+    {% if warnings_enabled %}
+    <fieldset id="warning-preferences">
+      <legend>Content warnings</legend>
+      <p>Pick what you want to know about. Your picks are answered first on every title, under "Content warnings".</p>
+      <label for="warning-search">Find a topic</label>
+      <input id="warning-search" type="search" placeholder="dog dies, spiders, jump scares, …" autocomplete="off" />
+      <div id="warning-status" role="status"></div>
+      <div id="preference-warnings" class="service-choices"></div>
+    </fieldset>
+    {% endif %}
     <p id="preferences-error" role="alert"></p>
     <div class="preference-actions">
       <button type="button" id="cancel-preferences">Not now</button>

@@ -6,6 +6,7 @@ import time
 import unicodedata
 from html import unescape
 from urllib.parse import quote, unquote, urlsplit
+import os
 import httpx
 
 JW_URL = 'https://apis.justwatch.com/graphql'
@@ -418,6 +419,109 @@ def title_facts(node_id):
                 'set_in': found.get('P840', [])[:3], 'filmed_in': found.get('P915', [])[:3],
                 'based_on': found.get('P144', [])[:2]}
     return _cached(('facts', imdb_id), load)
+
+
+DTDD_URL = 'https://www.doesthedogdie.com/api/v3'
+# DoesTheDogDie topic IDs grouped like a parents guide. IDs are stable across titles.
+WARNING_GROUPS = (
+    ('Sex & nudity', (197, 279)),        # sexual content, nude scenes
+    ('Violence', (188, 232, 311)),       # blood/gore, gun violence, someone dies
+    ('Language', (290,)),                # obscene language/gestures
+    ('Drugs & alcohol', (193, 225)),     # drug use, alcohol abuse
+    ('Jump scares', (161,)),
+    ('Does the dog die', (153,)),
+)
+
+
+_DTDD_PAUSE = {'until': 0.0}  # Set when the quota runs low or the API says slow down.
+DTDD_MONTHLY_RESERVE = 100
+
+
+def _dtdd(path, params=None):
+    """One DoesTheDogDie request. Stops asking for a while near the monthly quota or after a 429."""
+    if time.time() < _DTDD_PAUSE['until']: raise ValueError('DoesTheDogDie paused to respect its rate limits')
+    key = os.environ.get('DTDD_API_KEY', '').strip()
+    response = httpx.get(f'{DTDD_URL}{path}', params=params, timeout=8,
+                         headers={'X-API-KEY': key, 'Accept': 'application/json'})
+    if response.status_code == 429:
+        try: wait = float(response.headers.get('Retry-After', 60))
+        except ValueError: wait = 60
+        _DTDD_PAUSE['until'] = time.time() + min(max(wait, 60), 86400)
+    try:
+        if int(response.headers.get('X-RateLimit-Remaining-Month', DTDD_MONTHLY_RESERVE + 1)) <= DTDD_MONTHLY_RESERVE:
+            _DTDD_PAUSE['until'] = time.time() + 6 * 3600  # Keep a reserve; cached titles still show.
+    except ValueError:
+        pass
+    response.raise_for_status()
+    return response.json()
+
+
+def _verdict(stat):
+    """Yes / No / Mixed from community votes, with the most-voted severity level when there is one."""
+    yes, no = stat.get('yesSum') or 0, stat.get('noSum') or 0
+    if not isinstance(yes, int) or not isinstance(no, int) or yes + no < 3: return None
+    share = yes / (yes + no)
+    answer = 'Yes' if share >= 0.6 else 'No' if share <= 0.4 else 'Mixed'
+    severity = stat.get('severity') or {}
+    levels, counts = severity.get('levels') or [], severity.get('counts') or []
+    level = ''
+    if answer != 'No' and len(levels) == len(counts) and counts and max(counts) > 0:
+        level = str(levels[counts.index(max(counts))])[:30]
+    return {'name': str(stat.get('topicName') or '')[:120], 'answer': answer, 'yes': yes, 'no': no, 'level': level}
+
+
+def warnings_enabled():
+    return bool(os.environ.get('DTDD_API_KEY', '').strip())
+
+
+def warning_topics():
+    """Every DoesTheDogDie topic for the preferences picker: id, name, question, category, search keywords (cached a week)."""
+    if not warnings_enabled(): return []
+    def load():
+        categories = {c.get('id'): str(c.get('name') or '')[:60] for c in _dtdd('/topiccategories') or [] if isinstance(c, dict)}
+        topics = []
+        for t in _dtdd('/topics') or []:
+            if not isinstance(t, dict) or not isinstance(t.get('id'), int) or not t.get('name'): continue
+            topics.append({'id': t['id'], 'name': str(t['name'])[:120], 'question': str(t.get('doesName') or t['name'])[:120],
+                           'category': categories.get(t.get('topicCategoryId'), 'Other'), 'keywords': str(t.get('keywords') or '')[:300]})
+        return sorted(topics, key=lambda t: (t['category'].casefold(), t['name'].casefold()))
+    return _cached(('warning-topics',), load, ttl=7 * 86400)
+
+
+def content_warnings(node_id, chosen=()):
+    """Community content warnings from DoesTheDogDie, matched by IMDb ID. None when off or the title has no IMDb ID.
+
+    The votes are cached a week; the person's chosen topics (IDs) are listed first, answered or not.
+    """
+    if not re.fullmatch(r'(?:tm|ts)[0-9]{1,12}', node_id or ''): raise ValueError('Invalid title')
+    if not warnings_enabled(): return None
+    imdb_id = _title_ids(node_id)['imdb_id']
+    if not re.fullmatch(r'tt[0-9]{7,12}', imdb_id): return None
+    def load():
+        items = [i for i in _dtdd('/items', {'imdb': imdb_id}) or [] if isinstance(i, dict) and i.get('imdbId') == imdb_id]
+        if not items or not isinstance(items[0].get('id'), int): return {'found': False}
+        item = _dtdd(f"/items/{items[0]['id']}")
+        verdicts = {s['topicId']: v for s in item.get('topicItemStats') or []
+                    if isinstance(s, dict) and isinstance(s.get('topicId'), int) and (v := _verdict(s))}
+        return {'found': True, 'verdicts': verdicts, 'url': f"https://www.doesthedogdie.com/media/{items[0]['id']}"}
+    raw = _cached(('warnings', imdb_id), load, ttl=7 * 86400)
+    if not raw['found']: return {'found': False}
+    verdicts = raw['verdicts']
+    try:
+        questions = {t['id']: t['question'] for t in warning_topics()}
+    except MetadataUnavailable:
+        questions = {}
+    mine = [{'question': questions.get(i) or (verdicts[i]['name'] if i in verdicts else ''), **verdicts.get(i, {'answer': ''})}
+            for i in chosen if i in verdicts or i in questions]
+    groups = []
+    for label, ids in WARNING_GROUPS:
+        topics = [verdicts[i] for i in ids if i in verdicts]
+        if topics:
+            rank = {'Yes': 2, 'Mixed': 1, 'No': 0}
+            groups.append({'label': label, 'answer': max((t['answer'] for t in topics), key=rank.get), 'topics': topics})
+    skip = {i for _, ids in WARNING_GROUPS for i in ids} | set(chosen)
+    others = sorted((v for i, v in verdicts.items() if i not in skip and v['answer'] == 'Yes'), key=lambda v: -v['yes'])
+    return {'found': True, 'mine': mine, 'groups': groups, 'others': others[:20], 'other_count': len(others), 'url': raw['url']}
 
 
 ORIGIN_QUERY = '''query Origin($id:ID!) { node(id:$id) {

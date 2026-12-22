@@ -1,0 +1,30 @@
+{# Community content warnings from DoesTheDogDie. Their terms require the "Powered by" credit wherever the data appears. #}
+<div class="warnings-content">
+  {% if warnings and warnings.found and (warnings.mine or warnings.groups or warnings.others) %}
+  {% if warnings.mine %}
+  <p class="warning-others-title">Your warnings</p>
+  <ul class="warning-mine">{% for t in warnings.mine %}
+    <li><span class="warning-answer warning-{{ (t.answer or 'unknown')|lower }}">{{ t.answer or '?' }}</span> {{ t.question }}{% if t.level %} <small>{{ t.level|lower }}</small>{% endif %}
+      <small>{% if t.answer %}{{ t.yes }} yes · {{ t.no }} no{% else %}not enough votes{% endif %}</small></li>
+  {% endfor %}</ul>
+  {% endif %}
+  {% if warnings.groups %}<p class="warning-others-title">At a glance</p>{% endif %}
+  <dl class="warning-groups">
+    {% for g in warnings.groups %}
+    <dt>{{ g.label }}</dt>
+    <dd><span class="warning-answer warning-{{ g.answer|lower }}">{{ g.answer }}</span>
+      <span class="warning-topics">{% for t in g.topics %}{{ t.name }}: {{ t.answer|lower }}{% if t.level %} ({{ t.level|lower }}){% endif %} · {{ t.yes }}/{{ t.no }}{{ '; ' if not loop.last }}{% endfor %}</span></dd>
+    {% endfor %}
+  </dl>
+  {% if warnings.others %}
+  <p class="warning-others-title">Also flagged by most voters</p>
+  <ul class="warning-others">{% for t in warnings.others %}<li>{{ t.name }}{% if t.level %} <small>{{ t.level|lower }}</small>{% endif %}</li>{% endfor %}</ul>
+  {% if warnings.other_count > warnings.others|length %}<p class="credits-note">and {{ warnings.other_count - warnings.others|length }} more</p>{% endif %}
+  {% endif %}
+  <p class="credits-note">Community yes/no votes. Choose your own topics in Preferences. <a href="{{ warnings.url }}" target="_blank" rel="noopener noreferrer">Powered by DoesTheDogDie.com</a></p>
+  {% elif warnings and warnings.found %}
+  <p class="credit-missing">No votes yet. <a href="{{ warnings.url }}" target="_blank" rel="noopener noreferrer">Powered by DoesTheDogDie.com</a></p>
+  {% else %}
+  <p class="credit-missing">DoesTheDogDie.com has no entry for this title.</p>
+  {% endif %}
+</div>
