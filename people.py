@@ -535,6 +535,19 @@ def content_warnings(node_id, chosen=()):
     return {'found': True, 'mine': mine, 'groups': groups, 'others': others[:20], 'other_count': len(others), 'url': raw['url']}
 
 
+def warning_badges(node_ids, chosen):
+    """Your picked warnings for a few listed titles: {node_id: [{'name', 'answer'}]}. Failures are left out."""
+    badges = {}
+    for node_id in list(dict.fromkeys(node_ids))[:5]:
+        try:
+            found = content_warnings(node_id, chosen)
+        except (MetadataUnavailable, ValueError):
+            continue
+        if found and found.get('found'):
+            badges[node_id] = [{'name': m.get('name') or m['question'], 'answer': m['answer']} for m in found['mine'] if m['answer']]
+    return badges
+
+
 ORIGIN_QUERY = '''query Origin($id:ID!) { node(id:$id) {
   ... on Movie { content(country:US,language:en) { productionCountries externalIds { imdbId } } }
   ... on Show { content(country:US,language:en) { productionCountries externalIds { imdbId } } }

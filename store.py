@@ -151,6 +151,31 @@ def search_titles(text, limit=8):
     return [dict(zip(('node_id', 'title', 'year', 'kind', 'poster', 'description'), r)) for r in rows or []]
 
 
+def checked_titles(topic_id, answer, limit=60):
+    """Titles whose cached content warnings answer topic_id with answer (Yes, No or Mixed).
+
+    Only titles someone opened here recently: their warnings are cached a week, never fetched ahead.
+    Returns (titles, how many titles have cached warnings at all).
+    """
+    topic = str(int(topic_id))
+    def work(conn):
+        rows = conn.execute(f'''SELECT DISTINCT ON (t.node_id) t.node_id, t.title, t.year, t.kind, t.poster,
+              (c.value->'verdicts'->%(t)s->>'yes')::int, (c.value->'verdicts'->%(t)s->>'no')::int,
+              c.value->'verdicts'->%(t)s->>'level'
+            FROM {SCHEMA}.cache c JOIN {SCHEMA}.titles t ON t.imdb_id = (c.key::jsonb->>0)
+            WHERE c.kind = 'warnings' AND c.expires_at > now() AND c.value->'verdicts'->%(t)s->>'answer' = %(a)s
+            ORDER BY t.node_id LIMIT %(n)s''', {'t': topic, 'a': answer, 'n': limit}).fetchall()
+        total = conn.execute(f'''SELECT count(*) FROM {SCHEMA}.cache WHERE kind = 'warnings' AND expires_at > now()
+            AND (value->>'found')::boolean''').fetchone()[0]
+        return rows, total
+    found = _run(work)
+    if not found:
+        return [], 0
+    rows, total = found
+    titles = [dict(zip(('node_id', 'title', 'year', 'kind', 'poster', 'yes', 'no', 'level'), r)) for r in rows]
+    return sorted(titles, key=lambda t: t['title'].casefold()), total
+
+
 # ── Encoding cached values ──
 # Some cached values use types JSON cannot keep (sets, tuple or int keys). Each kind that
 # is stored says how to encode and decode; anything else stays in memory only.

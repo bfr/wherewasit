@@ -130,6 +130,14 @@ summary::-webkit-details-marker { display: none; }
 .warning-mine small, .warning-others small { color: var(--ink-mute); font-size: 12px; }
 .warning-others { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 #preference-warnings { max-height: 320px; overflow-y: auto; }
+.result-warnings { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.result-warnings:empty { display: none; }
+.result-warnings .warning-answer { min-width: 0; font-weight: 600; }
+.checked-form { display: grid; grid-template-columns: 1fr; gap: 6px; margin: 12px 0; }
+.checked-form { min-width: 0; }
+.checked-form select { width: 100%; min-width: 0; max-width: 100%; min-height: 40px; }
+.checked-form .apply-btn { margin-top: 6px; }
+.checked-summary { color: var(--ink-mute); font-size: 14px; }
 .extras .similar { margin: 2px 0 8px; }
 .similar-title { margin-bottom: 10px; font-size: 17px; }
 .similar-strip { display: flex; gap: 10px; margin: 0 calc(var(--gutter) * -1); padding: 0 var(--gutter) 6px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; }

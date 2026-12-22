@@ -21,7 +21,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" />
-  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}?v=20261222u" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}?v=20261222v" />
 </head>
 <body class="{{ 'has-content' if results or availability is not none }}">
   <div id="loading-overlay" class="loading-overlay" aria-live="polite" hidden>
@@ -91,6 +91,7 @@
             <span class="result-body">
               <span class="result-title">{{ r.title }}</span>
               <span class="result-meta">{{ r.year }} · {{ "Film" if r.object_type == "MOVIE" else "Series" }}</span>
+              {% if warnings_enabled and preferences.get('warnings') and loop.index <= 5 %}<span class="result-warnings" data-warning-badge="{{ rid }}"></span>{% endif %}
             </span>
           </button>
         </form>
@@ -104,7 +105,7 @@
     <footer class="foot">Data from JustWatch, IMDb, OMDb, TMDB, Rotten Tomatoes, TVmaze, Wikidata and Wikimedia Commons</footer>
   </div>
 
-  <script src="{{ url_for('static', filename='country-guess.js') }}?v=20261222u"></script>
-  <script src="{{ url_for('static', filename='app.js') }}?v=20261222u"></script>
+  <script src="{{ url_for('static', filename='country-guess.js') }}?v=20261222v"></script>
+  <script src="{{ url_for('static', filename='app.js') }}?v=20261222v"></script>
 </body>
 </html>

@@ -374,6 +374,8 @@ def search_result_rows(entries):
                         "year": e.release_year, "kind": e.object_type, "poster": r["poster_url"], "description": r["description"]}
                        for e, r in zip(entries, rows)])
     warm_titles([resolve_node_id(e) for e in entries])
+    for row, e in zip(rows, entries):
+        row["node_id"] = resolve_node_id(e)
     return rows
 
 
@@ -475,9 +477,55 @@ def content_warnings(node_id):
         return jsonify(error="Invalid title."), 400
     except people.MetadataUnavailable:
         return jsonify(error="Content warnings temporarily unavailable."), 503
+    if warnings and warnings.get("found"):
+        _remember_title(node_id)  # So "titles checked here" can name it.
     response = app.make_response(render_template("warnings.html", warnings=warnings))
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+def _remember_title(node_id):
+    try:
+        credits = people.title_credits(node_id)  # Usually cached: the cast loaded with the page.
+    except (people.MetadataUnavailable, ValueError):
+        return
+    if credits.get("title") and credits.get("imdb_id"):
+        store.save_titles([{"node_id": node_id, "imdb_id": credits["imdb_id"], "title": credits["title"],
+                            "kind": "SHOW" if credits.get("is_series") else "MOVIE"}])
+
+
+@app.route("/api/warning-badges")
+def warning_badges():
+    """Your picked warnings for the first few search results."""
+    chosen = session.get("preferences", {}).get("warnings", [])
+    ids = [i for i in request.args.get("ids", "").split(",") if re.fullmatch(r"(?:tm|ts)[0-9]{1,12}", i)][:5]
+    if not chosen or not people.warnings_enabled():
+        return jsonify(badges={})
+    response = jsonify(badges=people.warning_badges(ids, chosen))
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/checked")
+def checked_titles():
+    """Titles checked here recently, found by one content warning."""
+    try:
+        topics = people.warning_topics() if people.warnings_enabled() else []
+    except people.MetadataUnavailable:
+        topics = []
+    picks = session.get("preferences", {}).get("warnings", [])
+    try:
+        topic_id = int(request.args.get("topic") or (picks[0] if picks else 153))
+    except ValueError:
+        topic_id = 153  # "a dog dies"
+    answer = request.args.get("answer", "No")
+    answer = answer if answer in {"Yes", "No", "Mixed"} else "No"
+    titles, total = store.checked_titles(topic_id, answer) if store.enabled() else ([], 0)
+    names = {t["id"]: t for t in topics}
+    return render_template("checked.html", topics=topics, picks=[names[i] for i in picks if i in names],
+                           topic_id=topic_id, topic=names.get(topic_id), answer=answer, titles=titles, total=total,
+                           enabled=store.enabled() and people.warnings_enabled(),
+                           back_url=request.full_path.rstrip("?"))
 
 
 @app.route("/api/warning-topics")

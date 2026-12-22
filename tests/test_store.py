@@ -58,6 +58,21 @@ class StoreTest(unittest.TestCase):
         self.assertEqual([t['title'] for t in store.search_titles('100%')], ['100% Wolf'])  # % is literal.
         self.assertEqual(store.search_titles('0_'), [])  # So is _.
 
+    def test_checked_titles_search_cached_warnings_only(self):
+        def verdicts(answer): return {'found': True, 'url': 'u', 'verdicts': {153: {'name': 'a dog dies', 'answer': answer, 'yes': 1, 'no': 9, 'level': ''}}}
+        store.save_titles([{'node_id': 'tm10', 'imdb_id': 'tt0133093', 'title': 'The Matrix', 'year': 1999, 'kind': 'MOVIE'},
+                           {'node_id': 'tm20', 'imdb_id': 'tt0111257', 'title': 'Speed', 'year': 1994, 'kind': 'MOVIE'},
+                           {'node_id': 'tm30', 'imdb_id': 'tt0000003', 'title': 'Old Yeller', 'year': 1957, 'kind': 'MOVIE'}])
+        store.save(('warnings', 'tt0133093'), verdicts('No'), 3600)
+        store.save(('warnings', 'tt0111257'), verdicts('No'), 3600)
+        store.save(('warnings', 'tt0000003'), verdicts('Yes'), 0.01)  # Expired: not listed.
+        store.save(('similar', 'tm10'), [], 3600); store.flush(); time.sleep(0.05)
+        titles, total = store.checked_titles(153, 'No')
+        self.assertEqual([t['title'] for t in titles], ['Speed', 'The Matrix']); self.assertEqual(total, 2)
+        self.assertEqual(titles[0]['no'], 9)
+        self.assertEqual(store.checked_titles(153, 'Yes'), ([], 2))
+        self.assertEqual(store.checked_titles(999, 'No'), ([], 2))
+
     def test_down_database_falls_back_quickly(self):
         store.close()
         with patch.dict(os.environ, {'DATABASE_URL': 'postgresql://x:y@127.0.0.1:1/none'}):

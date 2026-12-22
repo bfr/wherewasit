@@ -98,6 +98,36 @@ class WarningsTest(unittest.TestCase):
         self.assertIn('id="warning-search"', page)
 
 
+class BadgesAndCheckedTest(WarningsTest):
+    def save(self, picks):
+        self.client.post('/preferences', json={'country': 'FI', 'audio': [], 'subtitles': [], 'services': [], 'warnings': picks})
+
+    def test_badges_answer_only_your_picks_for_five_titles(self):
+        self.assertEqual(self.client.get('/api/warning-badges?ids=tm10').get_json(), {'badges': {}})  # No picks yet.
+        self.save([155, 153])
+        ids = ','.join(f'tm{i}' for i in range(10, 18)) + ',bad'
+        badges = self.client.get(f'/api/warning-badges?ids={ids}').get_json()['badges']
+        self.assertEqual(sorted(badges), ['tm10', 'tm11', 'tm12', 'tm13', 'tm14'])
+        self.assertEqual(badges['tm10'], [{'name': 'there are spiders', 'answer': 'Yes'}, {'name': 'a dog dies', 'answer': 'No'}])
+
+    def test_badge_failures_are_left_out(self):
+        self.save([155])
+        self.dtdd.side_effect = people.httpx.ConnectError('down')
+        self.assertEqual(self.client.get('/api/warning-badges?ids=tm10').get_json(), {'badges': {}})
+
+    def test_checked_page_lists_matches_with_credit(self):
+        self.save([155])
+        found = [{'node_id': 'tm10', 'title': 'The Matrix', 'year': 1999, 'kind': 'MOVIE', 'poster': None, 'yes': 47, 'no': 9, 'level': ''}]
+        with patch.object(module.store, 'enabled', return_value=True), \
+             patch.object(module.store, 'checked_titles', return_value=(found, 3)) as query:
+            html = self.client.get('/checked?topic=155&answer=Yes').get_data(as_text=True)
+            query.assert_called_once_with(155, 'Yes')
+            self.assertIn('The Matrix', html); self.assertIn('1 of 3 checked titles', html)
+            self.assertIn('Powered by DoesTheDogDie.com', html); self.assertIn('47 yes · 9 no', html)
+            self.client.get('/checked?topic=x&answer=Maybe'); query.assert_called_with(153, 'No')  # Odd input: safe defaults.
+        self.assertIn('needs content warnings and the database', self.client.get('/checked').get_data(as_text=True))
+
+
 class QuotaTest(unittest.TestCase):
     def setUp(self):
         people._DTDD_PAUSE['until'] = 0

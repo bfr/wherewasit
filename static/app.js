@@ -346,6 +346,36 @@
       if (target.isConnected) { target.textContent = 'Content warnings temporarily unavailable.'; target.dataset.warningsPending = nodeId; }  // Retry on next open.
     }
   }
+  // Your picked warnings on the first search results: one request for all of them.
+  async function loadWarningBadges() {
+    const slots = [...document.querySelectorAll('[data-warning-badge]')];
+    if (!slots.length) return;
+    try {
+      const ids = slots.map(s => s.dataset.warningBadge).join(',');
+      const response = await fetch(`/api/warning-badges?ids=${encodeURIComponent(ids)}`, {cache:'no-store'});
+      if (!response.ok) return;
+      const {badges} = await response.json();
+      slots.forEach(slot => {
+        const answers = badges[slot.dataset.warningBadge];
+        if (!answers || !answers.length) return;
+        const hits = answers.filter(a => a.answer !== 'No');
+        const chip = (text, kind) => { const c = document.createElement('span'); c.className = `warning-answer warning-${kind}`; c.textContent = text; return c; };
+        // Only what hits your picks; all clear says so once.
+        if (!hits.length) slot.append(chip('None of your warnings', 'no'));
+        hits.forEach(a => slot.append(chip(`${a.name}: ${a.answer}`, a.answer.toLowerCase())));
+        slot.title = answers.map(a => `${a.name}: ${a.answer}`).join('\n');
+      });
+      // Their terms: the credit is visible wherever their data appears.
+      const list = slots[0].closest('.results');
+      if (list && document.querySelector('.result-warnings:not(:empty)') && !list.parentElement.querySelector('.badge-credit')) {
+        const credit = document.createElement('p'); credit.className = 'credits-note badge-credit';
+        const link = document.createElement('a'); link.href = 'https://www.doesthedogdie.com'; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        link.textContent = 'Powered by DoesTheDogDie.com';
+        credit.append('Your warnings, from community votes that may be incomplete. ', link);
+        list.after(credit);
+      }
+    } catch (_) { /* Optional. */ }
+  }
   async function loadCredits(root = document) {
     const target = root.querySelector('[data-credits-pending]');
     if (!target) return;
@@ -503,7 +533,7 @@
   updateInstall();
   updateSummary(); syncPills();
   loadRatings();
-  loadCredits(); loadEpisodes();
+  loadCredits(); loadEpisodes(); loadWarningBadges();
   // "Similar titles, full cast and other fun" loads when first opened. (toggle does not bubble.)
   document.addEventListener('toggle', event => {
     if (event.target.matches?.('details.extras') && event.target.open) { loadSimilar(event.target); loadFacts(event.target); }
