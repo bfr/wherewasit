@@ -219,6 +219,7 @@ summary::-webkit-details-marker { display: none; }
 .rating-item > a, .rating-item > span:first-child { grid-column: 1 / -1; grid-row: 1; color: var(--ink-mute); text-decoration: none; }
 .rating-item strong { font-size: 19px; font-weight: 700; line-height: 1.2; }
 .rating-imdb strong { color: #f5c518; }
+.rating-age strong { padding: 0 5px; border: 1.5px solid var(--ink-mute); border-radius: 4px; font-size: 15px; line-height: 1.3; }
 .rating-tomatoes strong { color: #ff8b7b; }
 .rating-item small { font-size: 12px; font-weight: 400; color: var(--ink-mute); }
 .rating-item a:hover { text-decoration: underline; }

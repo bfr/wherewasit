@@ -9,6 +9,12 @@
       <span>Rotten Tomatoes <small>critics</small></span>
       {% if ratings.tomatometer is not none %}<strong>{{ ratings.tomatometer }}%</strong>{% else %}<span class="rating-missing">Not available</span>{% endif %}
     </span>
+    {% if ratings.age or ratings.parents_url %}
+    <span class="rating-item rating-age">
+      {% if ratings.parents_url %}<a href="{{ ratings.parents_url }}" target="_blank" rel="noopener noreferrer" aria-label="Open the IMDb parents guide: sex and nudity, violence, profanity, drugs, frightening scenes">Parents guide ↗</a>{% else %}<span>Age rating</span>{% endif %}
+      {% if ratings.age %}<strong>{{ ratings.age }}</strong><small>{{ ratings.age_country }}</small>{% else %}<span class="rating-missing">Not rated</span>{% endif %}
+    </span>
+    {% endif %}
   </div>
   {% if ratings.temporary_failure %}<p class="rating-source">Ratings temporarily unavailable.</p>{% endif %}
 </div>

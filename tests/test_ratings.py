@@ -33,6 +33,15 @@ class RatingsTest(unittest.TestCase):
         self.assertEqual(response.headers['Cache-Control'], 'no-store')
         self.details.assert_called_once_with('tm10',country='US',language='en')
 
+    def test_age_rating_and_parents_guide_link(self):
+        data = entry(); data.age_certification = 'R'; self.details.return_value = data
+        html = self.client.get('/api/ratings/tm10').get_data(as_text=True)
+        self.assertIn('<strong>R</strong>', html); self.assertIn('<small>US</small>', html)
+        self.assertIn('https://www.imdb.com/title/tt0133093/parentalguide/', html)
+        module._RATINGS_CACHE.clear(); data.age_certification = '<b>R</b>'
+        html = self.client.get('/api/ratings/tm10').get_data(as_text=True)
+        self.assertNotIn('&lt;b&gt;', html); self.assertIn('Not rated', html)  # Anything odd is dropped.
+
     def test_series_uses_exact_node_identifier(self):
         self.details.return_value = entry('ts57850', imdb=8.1, tomatoes=84, imdb_id='tt2452242')
         html = self.client.get('/api/ratings/ts57850').get_data(as_text=True)

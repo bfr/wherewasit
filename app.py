@@ -246,6 +246,10 @@ def _ratings_from_entry(entry) -> dict:
     tomatoes = _rating_number(getattr(scoring, "tomatometer", None), 100)
     votes = getattr(scoring, "imdb_votes", None)
     imdb_id = getattr(entry, "imdb_id", None) or ""
+    imdb_ok = bool(re.fullmatch(r"tt[0-9]{7,12}", imdb_id))
+    # Age rating as JustWatch reports it for the US ("R", "TV-14"); plain text only.
+    age = str(getattr(entry, "age_certification", None) or "").strip()
+    age = age if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+\-. ]{0,11}", age) else None
     source_url = getattr(entry, "url", None) or ""
     try:
         source = urlsplit(source_url)
@@ -256,7 +260,10 @@ def _ratings_from_entry(entry) -> dict:
     return {
         "imdb": imdb,
         "imdb_votes": votes if isinstance(votes, int) and not isinstance(votes, bool) and votes > 0 else None,
-        "imdb_url": f"https://www.imdb.com/title/{imdb_id}/" if re.fullmatch(r"tt[0-9]{7,12}", imdb_id) else None,
+        "imdb_url": f"https://www.imdb.com/title/{imdb_id}/" if imdb_ok else None,
+        "age": age, "age_country": DEFAULT_SEARCH_COUNTRY,
+        # IMDb's parents guide: sex & nudity, violence, profanity, drugs and frightening scenes.
+        "parents_url": f"https://www.imdb.com/title/{imdb_id}/parentalguide/" if imdb_ok else None,
         "tomatometer": int(tomatoes) if tomatoes is not None else None,
         "source_url": source_url,
         "checked": time.strftime("%d %b %Y", time.gmtime()),
