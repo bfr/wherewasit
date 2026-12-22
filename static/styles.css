@@ -107,9 +107,13 @@ summary::-webkit-details-marker { display: none; }
 .episode.next { color: var(--ink); font-weight: 600; }
 
 /* More like this */
-.credit-toggles { display: flex; flex-wrap: wrap; column-gap: 20px; }
-.credit-toggles > details { min-width: 0; max-width: 100%; }  /* Let the poster row scroll inside. */
-.credit-toggles > details[open] { flex-basis: 100%; }
+.extras { min-width: 0; max-width: 100%; }  /* Let the poster row scroll inside. */
+.extras .similar-title { margin-top: 14px; }
+.extras .similar + .similar-title, .extras > .similar-title:first-of-type { margin-top: 6px; }
+.facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 14px; }
+.facts dt { color: var(--ink-mute); }
+.facts dd { margin: 0; }
+.facts-list { display: block; color: var(--ink-mute); font-size: 13px; }
 .extras .similar { margin: 2px 0 8px; }
 .similar-title { margin-bottom: 10px; font-size: 17px; }
 .similar-strip { display: flex; gap: 10px; margin: 0 calc(var(--gutter) * -1); padding: 0 var(--gutter) 6px; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; }
@@ -334,7 +338,9 @@ summary::-webkit-details-marker { display: none; }
 .actor-known { display: block; margin-top: 2px; }
 .actor-known[hidden] { display: none; }
 .cast-preview .actor-known { max-width: 100%; margin-top: 0; }
-.cast-preview .actor-known > * { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Three cards share the row, and titles and roles wrap instead of being cut (three lines at most). */
+.cast-preview .actor-card { flex: 1 1 0; min-width: 0; max-width: 150px; }
+.cast-preview .actor-known > * { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .known-role { display: block; color: var(--ink-mute); font-style: italic; }
 .known-label { color: var(--ink-mute); font-weight: 400; }
 .known-title-link { color: var(--ink-mute); font-size: 12px; text-decoration: none; }
@@ -348,7 +354,7 @@ summary::-webkit-details-marker { display: none; }
 .cast-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px 12px; padding: 4px 0 12px; }
 .cast-list .actor-card { flex-direction: row; width: auto; gap: 10px; text-align: left; }
 .cast-list .actor-face { width: 44px; height: 44px; font-size: 15px; }
-.cast-list small { display: block; padding-left: 54px; color: var(--ink-mute); font-size: 12px; }
+.actor-character { display: block; font-size: 12px; }  /* Their character in this title, above "from …". */
 .credits-note, .photo-credits { margin-top: 4px; color: var(--ink-mute); font-size: 12px; }
 .credits-note a, .photo-credits a { color: inherit; }
 .photo-credits > summary { display: flex; align-items: center; min-height: 44px; }

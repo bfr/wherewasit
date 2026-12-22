@@ -370,6 +370,20 @@ def similar_titles(node_id):
     return response
 
 
+@app.route("/api/facts/<node_id>")
+def title_facts(node_id):
+    """Quick facts for the "other fun" section; empty when Wikidata has none."""
+    try:
+        facts = people.title_facts(node_id)
+    except ValueError:
+        return jsonify(error="Invalid title."), 400
+    except people.MetadataUnavailable:
+        return jsonify(error="Facts temporarily unavailable."), 503
+    response = app.make_response(render_template("facts.html", facts=facts))
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 _SUGGESTIONS: dict[str, tuple[float, list]] = {}
 
 

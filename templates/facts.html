@@ -1,0 +1,17 @@
+{# Quick facts from Wikidata. Renders nothing when there are none, and the section stays hidden. #}
+<div class="facts-content">
+  {% if facts and (facts.award_count or facts.nomination_count or facts.set_in or facts.filmed_in or facts.based_on) %}
+  <h3 class="similar-title">Quick facts</h3>
+  <dl class="facts">
+    {% if facts.award_count or facts.nomination_count %}
+    <dt>Awards</dt>
+    <dd>{% if facts.award_count %}{{ facts.award_count }} won{% endif %}{% if facts.award_count and facts.nomination_count %} · {% endif %}{% if facts.nomination_count %}{{ facts.nomination_count }} nomination{{ 's' if facts.nomination_count != 1 }}{% endif %}
+      {% if facts.awards %}<span class="facts-list">incl. {{ facts.awards|join(', ') }}</span>{% endif %}</dd>
+    {% endif %}
+    {% if facts.based_on %}<dt>Based on</dt><dd>{{ facts.based_on|join(', ') }}</dd>{% endif %}
+    {% if facts.set_in %}<dt>Set in</dt><dd>{{ facts.set_in|join(', ') }}</dd>{% endif %}
+    {% if facts.filmed_in %}<dt>Filmed in</dt><dd>{{ facts.filmed_in|join(', ') }}</dd>{% endif %}
+  </dl>
+  <p class="credits-note">From Wikidata.</p>
+  {% endif %}
+</div>

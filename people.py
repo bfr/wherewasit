@@ -385,6 +385,41 @@ def similar_titles(node_id):
     return _cached(('similar', node_id), load)
 
 
+# Best-known awards first; the rest keep Wikidata's order.
+MAJOR_AWARDS = ('Academy Award', 'Primetime Emmy Award for Outstanding', 'Golden Globe', 'BAFTA', 'Palme d', 'Golden Lion',
+                'Golden Bear', 'Peabody', 'Annie Award', 'Screen Actors Guild', 'Saturn Award')
+
+
+def _award_rank(name):
+    return next((i for i, prefix in enumerate(MAJOR_AWARDS) if name.startswith(prefix)), len(MAJOR_AWARDS))
+
+
+def title_facts(node_id):
+    """Quick facts from Wikidata: awards, nominations, where it is set and filmed, what it is based on (cached)."""
+    if not re.fullmatch(r'(?:tm|ts)[0-9]{1,12}', node_id or ''): raise ValueError('Invalid title')
+    imdb_id = _title_ids(node_id)['imdb_id']
+    if not re.fullmatch(r'tt[0-9]{7,12}', imdb_id): return {}
+    def load():
+        rows = _sparql('''SELECT ?p ?vLabel WHERE {
+          ?work wdt:P345 "%s".
+          VALUES ?p { wdt:P166 wdt:P1411 wdt:P840 wdt:P915 wdt:P144 }
+          ?work ?p ?v.
+          SERVICE wikibase:label { bd:serviceParam wikibase:language "en,mul". }
+        } LIMIT 300''' % imdb_id, timeout=15)
+        found = {}
+        for row in rows:
+            prop, label = _value(row, 'p').rsplit('/', 1)[-1], _value(row, 'vLabel').strip()[:120]
+            if label and not re.fullmatch(r'Q[0-9]+', label) and label not in found.setdefault(prop, []):
+                found[prop].append(label)
+        won = found.get('P166', [])
+        return {'awards': sorted(won, key=_award_rank)[:3], 'award_count': len(won),
+                # Nominations Wikidata lists include the ones that were won.
+                'nomination_count': len(set(found.get('P1411', [])) | set(won)),
+                'set_in': found.get('P840', [])[:3], 'filmed_in': found.get('P915', [])[:3],
+                'based_on': found.get('P144', [])[:2]}
+    return _cached(('facts', imdb_id), load)
+
+
 ORIGIN_QUERY = '''query Origin($id:ID!) { node(id:$id) {
   ... on Movie { content(country:US,language:en) { productionCountries externalIds { imdbId } } }
   ... on Show { content(country:US,language:en) { productionCountries externalIds { imdbId } } }

@@ -208,9 +208,9 @@
         if (actor.known_for && /^tt\d{7,12}$/.test(actor.known_for_imdb || '')) {
           const known = card.querySelector('.actor-known');
           const link = document.createElement('a'); link.className = 'known-title-link';
-          // "also Speed" / "as Jack Traven": "also" says this is another title, not this one.
-          const label = document.createElement('span'); label.className = 'known-label'; label.textContent = 'also ';
-          link.append(label, actor.known_for); link.title = `Also known for ${actor.known_for}. Check availability`;
+          // "from Speed" / "as Jack Traven": "from" says this is another title, not this one.
+          const label = document.createElement('span'); label.className = 'known-label'; label.textContent = 'from ';
+          link.append(label, actor.known_for); link.title = `Known from ${actor.known_for}. Check availability`;
           const params = new URLSearchParams({title:actor.known_for,type:'ANY',back:location.pathname+location.search+'#detail'});
           link.href = `/resolve/${encodeURIComponent(actor.known_for_imdb)}?${params}`;
           known.replaceChildren(link);
@@ -268,6 +268,20 @@
       if (content && target.isConnected) target.replaceChildren(content);
     } catch (_) {
       if (target.isConnected) { target.textContent = 'Similar titles temporarily unavailable.'; target.dataset.similarPending = nodeId; }  // Retry on next open.
+    }
+  }
+  async function loadFacts(root = document) {
+    const target = root.querySelector('[data-facts-pending]');
+    if (!target) return;
+    const nodeId = target.dataset.factsPending;
+    delete target.dataset.factsPending;
+    try {
+      const response = await fetch(`/api/facts/${encodeURIComponent(nodeId)}`, {cache:'no-store'});
+      if (!response.ok) throw new Error('Facts unavailable');
+      const content = new DOMParser().parseFromString(await response.text(), 'text/html').querySelector('.facts-content');
+      if (content && content.children.length && target.isConnected) { target.replaceChildren(content); target.hidden = false; }
+    } catch (_) {
+      if (target.isConnected) target.dataset.factsPending = nodeId;  // Optional: stays hidden, retried on next open.
     }
   }
   async function loadCredits(root = document) {
@@ -428,9 +442,9 @@
   updateSummary(); syncPills();
   loadRatings();
   loadCredits(); loadEpisodes();
-  // "Similar titles and other fun" loads when first opened. (toggle does not bubble.)
+  // "Similar titles, full cast and other fun" loads when first opened. (toggle does not bubble.)
   document.addEventListener('toggle', event => {
-    if (event.target.matches?.('details.extras') && event.target.open) loadSimilar(event.target);
+    if (event.target.matches?.('details.extras') && event.target.open) { loadSimilar(event.target); loadFacts(event.target); }
   }, true);
 
   // ── Search suggestions while typing ──

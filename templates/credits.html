@@ -2,34 +2,35 @@
 {% macro person_link(person) %}
 <a class="person-link" href="{{ person_url(person) }}" title="More from {{ person.name }}{% if person.character %} · {{ person.character }}{% endif %}">{{ person.name }}</a>
 {% endmacro %}
-{% macro actor_card(person) %}
+{% macro actor_card(person, character=False) %}
 <span class="actor-card" data-actor-id="{{ person.id }}">
   {# The face opens the actor page too; the name link is the one screen readers and Tab use. #}
   <a class="actor-face" href="{{ person_url(person) }}" tabindex="-1" aria-hidden="true">{{ person.name[:1] }}</a>
-  <span class="actor-text">{{ person_link(person) }}<span class="actor-known" hidden></span></span>
+  <span class="actor-text">{{ person_link(person) }}{% if character and person.character %}<span class="actor-character">{{ person.character }}</span>{% endif %}<span class="actor-known" hidden></span></span>
 </span>
 {% endmacro %}
 <div class="credits-content">
+  {# Three faces, so their known-for titles and roles fit uncut; everyone else is in the toggle. #}
+  {% set preview = 3 %}
   <div class="cast-preview">
-    {% for person in credits.cast[:8] %}{{ actor_card(person) }}{% else %}<span class="credit-missing">Not reported</span>{% endfor %}
+    {% for person in credits.cast[:preview] %}{{ actor_card(person) }}{% else %}<span class="credit-missing">Not reported</span>{% endfor %}
   </div>
   <p class="crew-line">
     {# Long-running series list dozens of directors: show three. #}
     <span>Directed by {% for person in credits.directors[:3] %}{{ person_link(person)|trim }}{{ ', ' if not loop.last }}{% else %}<span class="credit-missing">not reported</span>{% endfor %}{% if credits.directors|length > 3 %} <span class="credit-more">+{{ credits.directors|length - 3 }} more</span>{% endif %}</span>
     <span>Written by {% for person in credits.writers[:3] %}{{ person_link(person)|trim }}{{ ', ' if not loop.last }}{% else %}<span class="credit-missing">{{ 'temporarily unavailable' if credits.writers_status == 'unavailable' else 'not reported' }}</span>{% endfor %}{% if credits.writers|length > 3 %} <span class="credit-more">+{{ credits.writers|length - 3 }} more</span>{% endif %}</span>
   </p>
-  {% set crew_cut = credits.directors|length > 3 or credits.writers|length > 3 %}
-  <div class="credit-toggles">
-  <details class="more-cast" data-keep="more-cast"><summary>{% if credits.cast|length > 8 and crew_cut %}Full cast &amp; crew{% elif credits.cast|length > 8 %}Full cast{% elif crew_cut %}Full crew{% else %}Portrait credits{% endif %}</summary>
-    {% if credits.cast|length > 8 %}<div class="cast-list">{% for person in credits.cast[8:] %}<div>{{ actor_card(person) }}{% if person.character %}<small>{{ person.character }}</small>{% endif %}</div>{% endfor %}</div>{% endif %}
+  {# Similar titles and facts load on first open, so title pages stay light. #}
+  <details class="more-cast extras" data-keep="extras"><summary>Similar titles, full cast and other fun</summary>
+    <div class="similar" data-similar-pending="{{ node_id }}"><p class="credit-missing">Loading similar titles…</p></div>
+    {% if credits.cast|length > preview or credits.directors|length > 3 or credits.writers|length > 3 %}
+    <h3 class="similar-title">{% if credits.cast|length > preview %}Full cast{% else %}Full crew{% endif %}</h3>
+    {% if credits.cast|length > preview %}<div class="cast-list">{% for person in credits.cast[preview:] %}<div>{{ actor_card(person, character=True) }}</div>{% endfor %}</div>{% endif %}
     {% if credits.directors|length > 3 %}<p class="crew-full">Directed by {% for person in credits.directors %}{{ person_link(person)|trim }}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
     {% if credits.writers|length > 3 %}<p class="crew-full">Written by {% for person in credits.writers %}{{ person_link(person)|trim }}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+    {% endif %}
     {% if credits.is_series %}<p class="credits-note">Series credits may vary by episode.</p>{% endif %}
+    <div class="title-facts" data-facts-pending="{{ node_id }}" hidden></div>
     <div class="photo-credits" hidden><p>Known-for titles are not a definitive popularity ranking. Portraits cropped to fit.</p><ul></ul></div>
   </details>
-  {# Loaded on first open, so title pages stay light. #}
-  <details class="more-cast extras" data-keep="extras"><summary>Similar titles and other fun</summary>
-    <div class="similar" data-similar-pending="{{ node_id }}"><p class="credit-missing">Loading similar titles…</p></div>
-  </details>
-  </div>
 </div>

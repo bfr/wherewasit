@@ -61,11 +61,59 @@ class SimilarTest(unittest.TestCase):
         with patch.object(people, 'title_credits', return_value=credits):
             html = self.client.get('/api/credits/tm10').get_data(as_text=True)
         toggle = html[html.index('class="more-cast extras"'):]
-        self.assertIn('Similar titles and other fun', toggle)
-        self.assertIn('data-similar-pending="tm10"', toggle)
+        self.assertIn('Similar titles, full cast and other fun', toggle)
+        self.assertIn('data-similar-pending="tm10"', toggle); self.assertIn('data-facts-pending="tm10"', toggle)
+        self.assertEqual(html.count('<details'), 1)  # One toggle: full cast moved in.
         with patch.object(module, 'fetch_offers', return_value={}), patch.object(module, '_original_language', return_value=None):
             page = self.client.get('/?action=availability&selected_node_id=tm10&selected_title=The+Matrix').get_data(as_text=True)
         self.assertNotIn('data-similar-pending', page)  # No strip at the bottom any more.
+
+
+    def test_three_faces_up_front_and_the_rest_with_photo_credits_in_the_toggle(self):
+        cast = [{'id': str(i), 'name': f'Actor {i}', 'role': 'actor', 'source': 'justwatch', 'character': f'Role {i}'} for i in range(6)]
+        credits = {'cast': cast, 'directors': [], 'writers': [], 'writers_status': 'ok', 'is_series': False, 'imdb_id': ''}
+        with patch.object(people, 'title_credits', return_value=credits):
+            html = self.client.get('/api/credits/tm10').get_data(as_text=True)
+        preview, toggle = html.split('class="more-cast extras"')
+        self.assertEqual(preview.count('data-actor-id'), 3)
+        self.assertEqual(toggle.count('data-actor-id'), 3); self.assertIn('Full cast', toggle); self.assertIn('Role 5', toggle)
+        self.assertIn('class="photo-credits"', toggle)  # Portrait attribution still reachable.
+
+
+class FactsTest(unittest.TestCase):
+    def setUp(self):
+        module.app.config.update(TESTING=True, SECRET_KEY='test-session-secret')
+        self.client = module.app.test_client()
+        people._CACHE.clear()
+        patch.object(module, 'APP_PASSWORD', '').start()
+        patch.object(people, '_title_ids', return_value={'countries': [], 'imdb_id': 'tt0133093'}).start()
+        self.wiki = patch.object(people, '_sparql').start()
+        self.addCleanup(patch.stopall); self.addCleanup(people._CACHE.clear)
+
+    def row(self, prop, label):
+        return {'p': {'value': f'http://www.wikidata.org/prop/direct/{prop}'}, 'vLabel': {'value': label}}
+
+    def test_facts_rank_major_awards_and_count_nominations(self):
+        self.wiki.return_value = [self.row('P166', 'Saturn Award for Best Director'), self.row('P166', 'MTV Movie Award'),
+                                  self.row('P166', 'Academy Award for Best Film Editing'), self.row('P166', 'BAFTA Award for Best Sound'),
+                                  self.row('P1411', 'Academy Award for Best Film Editing'), self.row('P1411', 'Hugo Award'),
+                                  self.row('P915', 'Sydney'), self.row('P915', 'Sydney'), self.row('P840', 'Q12345'), self.row('P144', 'Some Novel')]
+        facts = people.title_facts('tm10')
+        self.assertEqual(facts['awards'], ['Academy Award for Best Film Editing', 'BAFTA Award for Best Sound', 'Saturn Award for Best Director'])
+        self.assertEqual((facts['award_count'], facts['nomination_count']), (4, 5))
+        self.assertEqual((facts['filmed_in'], facts['set_in'], facts['based_on']), (['Sydney'], [], ['Some Novel']))
+        self.assertIn('"tt0133093"', self.wiki.call_args.args[0])
+        html = self.client.get('/api/facts/tm10').get_data(as_text=True)
+        self.assertIn('Quick facts', html); self.assertIn('4 won · 5 nominations', html); self.assertIn('Filmed in', html)
+        self.assertNotIn('Set in', html)
+
+    def test_no_facts_renders_nothing_and_failures_are_quiet(self):
+        self.wiki.return_value = []
+        html = self.client.get('/api/facts/tm10').get_data(as_text=True)
+        self.assertNotIn('Quick facts', html); self.assertIn('facts-content', html)
+        people._CACHE.clear(); self.wiki.side_effect = people.MetadataUnavailable('down')
+        self.assertEqual(self.client.get('/api/facts/tm10').status_code, 503)
+        self.assertEqual(self.client.get('/api/facts/bad').status_code, 400)
 
 
 class SuggestTest(unittest.TestCase):
