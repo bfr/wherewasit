@@ -22,6 +22,7 @@ from itsdangerous import BadSignature, URLSafeSerializer
 from simplejustwatchapi import details, offers_for_countries, providers, search
 from simplejustwatchapi.exceptions import JustWatchApiError, JustWatchHttpError
 import people
+import store
 
 app = Flask(__name__)
 DEFAULT_SEARCH_COUNTRY = "US"
@@ -272,6 +273,8 @@ def _ratings_from_entry(entry) -> dict:
 
 
 def _cache_ratings(node_id: str, ratings: dict, ttl=RATINGS_CACHE_TTL_SECONDS):
+    if not ratings.get("temporary_failure"):
+        store.save(("ratings", node_id), ratings, ttl)
     with _RATINGS_LOCK:
         _RATINGS_CACHE[node_id] = (time.time() + ttl, ratings)
         _RATINGS_CACHE.move_to_end(node_id)
@@ -286,7 +289,11 @@ def _cached_ratings(node_id: str):
             _RATINGS_CACHE.move_to_end(node_id)
             return cached[1]
         _RATINGS_CACHE.pop(node_id, None)
-    return None
+    stored = store.load(("ratings", node_id))  # Survives restarts.
+    if stored is not None:
+        with _RATINGS_LOCK:
+            _RATINGS_CACHE[node_id] = (time.time() + 3600, stored)
+    return stored
 
 
 def search_result_rows(entries):
@@ -301,6 +308,9 @@ def search_result_rows(entries):
             "description": (getattr(entry, "short_description", "") or "").strip(),
             "entry_id": getattr(entry, "entry_id", ""), "object_id": getattr(entry, "object_id", ""),
         })
+    store.save_titles([{"node_id": resolve_node_id(e), "imdb_id": getattr(e, "imdb_id", None), "title": e.title,
+                        "year": e.release_year, "kind": e.object_type, "poster": r["poster_url"], "description": r["description"]}
+                       for e, r in zip(entries, rows)])
     return rows
 
 
@@ -433,7 +443,10 @@ def suggest_titles():
         try:
             entries = search(title=query, country=DEFAULT_SEARCH_COUNTRY, language=DEFAULT_LANGUAGE, count=6)
         except (JustWatchApiError, JustWatchHttpError):
-            return jsonify(titles=[]), 503
+            # JustWatch down: suggest titles seen here before, if the database has any.
+            seen = [{"node_id": t["node_id"], "title": t["title"], "year": t["year"] or "", "type": t["kind"],
+                     "poster": t["poster"], "description": t["description"] or ""} for t in store.search_titles(query, 6)]
+            return (jsonify(titles=seen), 200) if seen else (jsonify(titles=[]), 503)
         rows = []
         for entry in entries:
             try:
@@ -443,6 +456,7 @@ def suggest_titles():
             rows.append({"node_id": node_id, "title": entry.title, "year": entry.release_year or "",
                          "type": entry.object_type, "poster": extract_poster_url(getattr(entry, "poster", None)),
                          "description": (getattr(entry, "short_description", "") or "").strip()})
+        store.save_titles([{**r, "kind": r["type"], "year": r["year"] or None} for r in rows])
         if len(_SUGGESTIONS) > 500:
             _SUGGESTIONS.clear()
         _SUGGESTIONS[key] = (time.time() + 600, rows)

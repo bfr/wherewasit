@@ -8,6 +8,7 @@ from html import unescape
 from urllib.parse import quote, unquote, urlsplit
 import os
 import httpx
+import store
 
 JW_URL = 'https://apis.justwatch.com/graphql'
 WIKI_URL = 'https://query.wikidata.org/sparql'
@@ -32,6 +33,13 @@ def _cached(key, load, ttl=86400):
             _CACHE.move_to_end(key)
             if hit[1] is None: raise MetadataUnavailable('Metadata temporarily unavailable')
             return hit[1]
+    stored = store.load(key)  # Survives restarts; None when off, missing or expired.
+    if stored is not None:
+        with _LOCK:
+            _CACHE[key] = (time.time() + min(ttl, 3600), stored)  # Re-check the database hourly.
+            _CACHE.move_to_end(key)
+            while len(_CACHE) > 256: _CACHE.popitem(last=False)
+        return stored
     try:
         result = load()
     except (httpx.HTTPError, ValueError, TypeError, KeyError) as error:
@@ -43,6 +51,7 @@ def _cached(key, load, ttl=86400):
         _CACHE[key] = (time.time() + ttl, result)
         _CACHE.move_to_end(key)
         while len(_CACHE) > 256: _CACHE.popitem(last=False)
+    store.save(key, result, ttl)
     return result
 
 
@@ -382,7 +391,9 @@ def similar_titles(node_id):
         node = (_graphql(SIMILAR_QUERY, {'id': node_id}).get('node') or {})
         edges = (node.get('similarTitlesV2') or {}).get('edges') or []
         cards = [_title_card(edge.get('node') or {}, []) for edge in edges]
-        return [card for card in cards if card and card['node_id'] != node_id]
+        cards = [card for card in cards if card and card['node_id'] != node_id]
+        store.save_titles([{**card, 'kind': card.get('type')} for card in cards])
+        return cards
     return _cached(('similar', node_id), load)
 
 

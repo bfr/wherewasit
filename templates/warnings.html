@@ -21,7 +21,7 @@
   <ul class="warning-others">{% for t in warnings.others %}<li>{{ t.name }}{% if t.level %} <small>{{ t.level|lower }}</small>{% endif %}</li>{% endfor %}</ul>
   {% if warnings.other_count > warnings.others|length %}<p class="credits-note">and {{ warnings.other_count - warnings.others|length }} more</p>{% endif %}
   {% endif %}
-  <p class="credits-note">Community yes/no votes. Choose your own topics in Preferences. <a href="{{ warnings.url }}" target="_blank" rel="noopener noreferrer">Powered by DoesTheDogDie.com</a></p>
+  <p class="credits-note">Community yes/no votes, which may be incomplete: no vote does not mean it is not there. Choose your own topics in Preferences. <a href="{{ warnings.url }}" target="_blank" rel="noopener noreferrer">Powered by DoesTheDogDie.com</a></p>
   {% elif warnings and warnings.found %}
   <p class="credit-missing">No votes yet. <a href="{{ warnings.url }}" target="_blank" rel="noopener noreferrer">Powered by DoesTheDogDie.com</a></p>
   {% else %}
