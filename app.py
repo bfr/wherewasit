@@ -296,6 +296,68 @@ def _cached_ratings(node_id: str):
     return stored
 
 
+# ── Background warm-up ──
+# Titles listed on a page (search results, similar titles, filmographies) are fetched
+# in the background, gently, so opening one is quick. Only with the database on: otherwise
+# the work is lost at the next restart. DoesTheDogDie is never fetched ahead (their terms,
+# and the monthly quota), nor the heavy Wikidata cast lookup (their per-minute limits).
+_WARMER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="msno-warm")
+_WARM_SEEN: OrderedDict[str, float] = OrderedDict()
+_WARM_LOCK = Lock()
+WARM_PER_LIST = 12
+WARM_QUEUE_MAX = 60
+WARM_PAUSE_SECONDS = 1.0
+_warm_queued = [0]
+
+
+def warm_titles(node_ids):
+    if not store.enabled():
+        return
+    now = time.time()
+    with _WARM_LOCK:
+        fresh = []
+        for node_id in node_ids:
+            if (not isinstance(node_id, str) or not re.fullmatch(r"(?:tm|ts)[0-9]{1,12}", node_id)
+                    or _WARM_SEEN.get(node_id, 0) > now - 86400 or node_id in fresh):
+                continue
+            fresh.append(node_id)
+        fresh = fresh[:min(WARM_PER_LIST, WARM_QUEUE_MAX - _warm_queued[0])]
+        for node_id in fresh:
+            _WARM_SEEN[node_id] = now
+            _WARM_SEEN.move_to_end(node_id)
+        while len(_WARM_SEEN) > 2000:
+            _WARM_SEEN.popitem(last=False)
+        _warm_queued[0] += len(fresh)
+    for node_id in fresh:
+        _WARMER.submit(_warm_one, node_id)
+
+
+def _warm_one(node_id):
+    try:
+        time.sleep(WARM_PAUSE_SECONDS)  # Gentle on the sources.
+        if _cached_ratings(node_id) is None:
+            try:
+                entry = details(node_id, country=DEFAULT_SEARCH_COUNTRY, language=DEFAULT_LANGUAGE)
+                if resolve_node_id(entry) == node_id:
+                    _cache_ratings(node_id, _ratings_from_entry(entry))
+                    store.save_titles([{"node_id": node_id, "imdb_id": getattr(entry, "imdb_id", None), "title": entry.title,
+                                        "year": entry.release_year, "kind": entry.object_type,
+                                        "poster": extract_poster_url(getattr(entry, "poster", None)),
+                                        "description": (getattr(entry, "short_description", "") or "").strip()}])
+            except (JustWatchApiError, JustWatchHttpError, ValueError, TypeError, AttributeError):
+                pass
+        for warm in (people.title_credits, people.title_facts):
+            try:
+                warm(node_id)
+            except (people.MetadataUnavailable, ValueError):
+                pass
+    except Exception:  # Never let a background task fail loudly.
+        pass
+    finally:
+        with _WARM_LOCK:
+            _warm_queued[0] -= 1
+
+
 def search_result_rows(entries):
     rows = []
     for i, entry in enumerate(entries, start=1):
@@ -311,6 +373,7 @@ def search_result_rows(entries):
     store.save_titles([{"node_id": resolve_node_id(e), "imdb_id": getattr(e, "imdb_id", None), "title": e.title,
                         "year": e.release_year, "kind": e.object_type, "poster": r["poster_url"], "description": r["description"]}
                        for e, r in zip(entries, rows)])
+    warm_titles([resolve_node_id(e) for e in entries])
     return rows
 
 
@@ -378,6 +441,7 @@ def series_episodes(node_id):
 def similar_titles(node_id):
     try:
         titles = people.similar_titles(node_id)
+        warm_titles([t["node_id"] for t in titles])
     except ValueError:
         return jsonify(error="Invalid title."), 400
     except people.MetadataUnavailable:
@@ -488,6 +552,10 @@ def person_view(source, person_id):
         page = int(request.args.get("page", "0"))
         data = people.person_titles(person_id, source, role, page, exclude=excluded)
         name = data["name"] or name
+        listed = [t for t in data["titles"] if t.get("node_id")]
+        store.save_titles([{**t, "kind": t.get("type"), "year": int(t["year"]) if str(t.get("year")).isdigit() else None}
+                           for t in listed])
+        warm_titles([t["node_id"] for t in listed])
         return render_template("person.html", person_name=name, data=data, role=role, page=page,
                    source=source, person_id=person_id, origin=origin, exclude=excluded, return_to=return_to,
                    back_url=request.full_path.rstrip("?"), error=None)
