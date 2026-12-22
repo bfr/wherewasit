@@ -35,7 +35,7 @@ def _cached(key, load, ttl=86400):
         result = load()
     except (httpx.HTTPError, ValueError, TypeError, KeyError) as error:
         with _LOCK:
-            _CACHE[key] = (time.time() + 300, None)
+            _CACHE[key] = (time.time() + 60, None)  # Retry soon: most failures are brief.
             while len(_CACHE) > 256: _CACHE.popitem(last=False)
         raise MetadataUnavailable('Metadata temporarily unavailable') from error
     with _LOCK:
@@ -54,11 +54,22 @@ def _graphql(query, variables):
     return data['data']
 
 
-def _sparql(query):
-    response = httpx.get(WIKI_URL, params={'format':'json','query':query},
-                         headers={'User-Agent':'Missaseoli/1.0 (https://missaseoli.bfr.fi)'},timeout=6)
-    response.raise_for_status()
-    return response.json()['results']['bindings']
+def _sparql(query, timeout=6):
+    """Run a Wikidata query, retrying once after a brief failure (rate limit, timeout, server error)."""
+    for attempt in (1, 2):
+        try:
+            response = httpx.get(WIKI_URL, params={'format':'json','query':query},
+                                 headers={'User-Agent':'Missaseoli/1.0 (https://missaseoli.bfr.fi)'},timeout=timeout)
+            if attempt == 1 and (response.status_code == 429 or response.status_code >= 500):
+                try: wait = float(response.headers.get('Retry-After', 1))
+                except ValueError: wait = 1
+                time.sleep(min(max(wait, 0.5), 2))
+                continue
+            response.raise_for_status()
+            return response.json()['results']['bindings']
+        except httpx.TimeoutException:
+            if attempt == 2: raise
+            time.sleep(0.5)
 
 
 def _value(binding, key):
@@ -100,10 +111,11 @@ def cast_details(node_id):
     imdb_id = credits.get('imdb_id') or ''
     if not re.fullmatch(r'tt[0-9]{7,12}', imdb_id): return []
     def load():
-        # Anchor identities to the exact selected film, not a global name search.
+        # Anchor identities to the exact selected title, not a global name search.
+        # Animated titles list their cast as voice actors (P725), not cast members (P161).
         identities = _sparql('''SELECT DISTINCT ?person WHERE {
-          ?work wdt:P345 "%s"; wdt:P161 ?person.
-        } LIMIT 80''' % imdb_id)
+          ?work wdt:P345 "%s"; wdt:P161|wdt:P725 ?person.
+        } LIMIT 80''' % imdb_id, timeout=15)
         ids = sorted({_value(row,'person').rsplit('/',1)[-1] for row in identities
                       if re.fullmatch(r'Q[0-9]{1,12}',_value(row,'person').rsplit('/',1)[-1])})
         if not ids: return {}
@@ -119,7 +131,8 @@ def cast_details(node_id):
             OPTIONAL { ?known wikibase:sitelinks ?popularity. }
           }
         } LIMIT 1000''' % (' '.join('wd:'+entity for entity in ids), imdb_id)
-        rows = _sparql(query)
+        # Photos load after the page, so a slow first (uncached) Wikidata run can take longer.
+        rows = _sparql(query, timeout=15)
         candidates = {}
         for row in rows:
             entity = _value(row,'person').rsplit('/',1)[-1]
@@ -140,13 +153,13 @@ def cast_details(node_id):
         if missing:
             fallback_query = '''SELECT ?person ?knownLabel ?knownImdb ?popularity WHERE {
               VALUES ?person { %s }
-              ?known wdt:P161 ?person; wikibase:sitelinks ?popularity; rdfs:label ?knownLabel.
+              ?known wdt:P161|wdt:P725 ?person; wikibase:sitelinks ?popularity; rdfs:label ?knownLabel.
               FILTER NOT EXISTS { ?known wdt:P345 "%s". }
               ?known wdt:P345 ?knownImdb.
               FILTER(LANG(?knownLabel) IN ("en","mul"))
             } LIMIT 2000''' % (' '.join('wd:'+entity for entity in missing), imdb_id)
             try:
-                fallback = _cached(('cast-known-fallback',imdb_id),lambda:_sparql(fallback_query))
+                fallback = _cached(('cast-known-fallback',imdb_id),lambda:_sparql(fallback_query, timeout=15))
             except MetadataUnavailable:
                 fallback = []
             for row in fallback:

@@ -114,6 +114,23 @@ class PeopleTest(unittest.TestCase):
         self.assertIn('selected_object_type=SHOW',response.location)
         self.assertIn('back=',response.location)
 
+    def test_animated_titles_find_voice_actors(self):
+        self.wiki.return_value=[]
+        people.cast_details('tm10')
+        self.assertIn('wdt:P161|wdt:P725 ?person',self.wiki.call_args_list[-1].args[0])
+
+    def test_wikidata_retries_once_after_a_brief_failure(self):
+        patch.stopall(); patch.object(module,'APP_PASSWORD','').start()  # Use the real _sparql here.
+        ok=httpx.Response(200,json={'results':{'bindings':[{'x':{'value':'1'}}]}},request=httpx.Request('GET',people.WIKI_URL))
+        busy=httpx.Response(429,headers={'Retry-After':'30'},request=httpx.Request('GET',people.WIKI_URL))
+        with patch.object(people.httpx,'get',side_effect=[busy,ok]) as get, patch.object(people.time,'sleep') as sleep:
+            self.assertEqual(people._sparql('Q'),[{'x':{'value':'1'}}])
+        self.assertEqual(get.call_count,2); sleep.assert_called_once_with(2)  # Waits at most 2 seconds.
+        with patch.object(people.httpx,'get',side_effect=[httpx.ReadTimeout('slow'),ok]), patch.object(people.time,'sleep'):
+            self.assertEqual(len(people._sparql('Q')),1)
+        with patch.object(people.httpx,'get',side_effect=[busy,busy]), patch.object(people.time,'sleep'):
+            with self.assertRaises(httpx.HTTPStatusError): people._sparql('Q')
+
     def test_face_and_name_both_open_the_actor_page(self):
         self.graph.return_value={'node':title(credits=[credit()])}
         html=self.client.get('/api/credits/tm10').get_data(as_text=True)
