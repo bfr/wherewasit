@@ -65,7 +65,8 @@ class PeopleSearchTest(unittest.TestCase):
         with self.assertRaises(ValueError): people.person_titles('Q43416', 'wikidata', 'PRODUCER')
         row = {'imdbId': {'value': 'tt0111257'}, 'workLabel': {'value': 'Speed'}, 'released': {'value': '1994'}, 'kind': {'value': 'x/Q11424'}}
         people._CACHE.clear()
-        with patch.object(people, '_sparql', return_value=[row]):
+        unnamed = {**row, 'imdbId': {'value': 'tt7654321'}, 'workLabel': {'value': 'Q113641997'}}
+        with patch.object(people, '_sparql', return_value=[row, unnamed]):
             self.assertEqual([t['title'] for t in people.person_titles('Q43416', 'wikidata', 'ACTOR')['titles']], ['Speed'])  # Opened from search.
             self.assertEqual(people.person_titles('Q43416', 'wikidata', 'ACTOR', exclude='tt0111257')['titles'], [])
 

@@ -376,41 +376,6 @@
       }
     } catch (_) { /* Optional. */ }
   }
-  // Title search with warnings chosen: check the results, hide those that fail, mark unknowns.
-  async function loadWarningFilter() {
-    const list = document.querySelector('.results[data-warning-filter]');
-    if (!list) return;
-    const {topics, answer} = JSON.parse(list.dataset.warningFilter);
-    const slots = [...list.querySelectorAll('[data-warning-check]')].slice(0, 8);
-    const note = document.createElement('p'); note.className = 'credits-note warning-filter-note';
-    note.textContent = 'Checking content warnings…'; list.before(note);
-    try {
-      const params = new URLSearchParams({ids: slots.map(s => s.dataset.warningCheck).join(','), answer});
-      topics.forEach(t => params.append('topic', t));
-      const response = await fetch(`/api/warning-check?${params}`, {cache:'no-store'});
-      if (!response.ok) throw new Error();
-      const {results} = await response.json();
-      let hidden = 0;
-      const chip = (text, kind) => { const c = document.createElement('span'); c.className = `warning-answer warning-${kind}`; c.textContent = text; return c; };
-      slots.forEach(slot => {
-        const result = results[slot.dataset.warningCheck];
-        const row = slot.closest('.result-form');
-        if (!result) { slot.append(chip('Not checked', 'unknown')); return; }
-        if (result.status === 'fail') { row.classList.add('warning-hidden'); row.hidden = true; hidden++; slot.append(chip(`${result.hits.join(', ')}: ${answer === 'No' ? 'in it' : 'not in it'}`, 'yes')); }
-        else if (result.status === 'pass') slot.append(chip(answer === 'No' ? 'Clear of your search' : 'Has them all', 'no'));
-        else slot.append(chip(`Unsure: ${result.note}`, 'unknown'));
-      });
-      list.querySelectorAll('[data-warning-check]').forEach((slot, i) => { if (i >= 8) slot.append(chip('Not checked', 'unknown')); });
-      note.replaceChildren(hidden ? `Hid ${hidden} title${hidden === 1 ? '' : 's'} that ${hidden === 1 ? "doesn't" : "don't"} match. ` : 'Checked the first 8 results. ');
-      if (hidden) {
-        const show = document.createElement('button'); show.type = 'button'; show.className = 'link-button'; show.textContent = 'Show them';
-        show.addEventListener('click', () => { list.querySelectorAll('.warning-hidden').forEach(r => { r.hidden = false; }); show.remove(); });
-        note.append(show, '. ');
-      }
-      const link = document.createElement('a'); link.href = 'https://www.doesthedogdie.com'; link.target = '_blank'; link.rel = 'noopener noreferrer';
-      link.textContent = 'Powered by DoesTheDogDie.com'; note.append('Community votes, may be incomplete. ', link);
-    } catch (_) { note.textContent = 'Content warnings could not be checked right now; nothing is hidden.'; }
-  }
   async function loadCredits(root = document) {
     const target = root.querySelector('[data-credits-pending]');
     if (!target) return;
@@ -568,7 +533,7 @@
   updateInstall();
   updateSummary(); syncPills();
   loadRatings();
-  loadCredits(); loadEpisodes(); loadWarningBadges(); loadWarningFilter();
+  loadCredits(); loadEpisodes(); loadWarningBadges();  // Result filtering: warning-filter.js.
   // "Similar titles, full cast and other fun" loads when first opened. (toggle does not bubble.)
   document.addEventListener('toggle', event => {
     if (event.target.matches?.('details.extras') && event.target.open) { loadSimilar(event.target); loadFacts(event.target); }
@@ -616,7 +581,17 @@
         head.addEventListener('mousedown', event => event.preventDefault());
         rows.push(head);
         shownPeople.slice(0, 3).forEach((p, i) => {
-          const li = option(`suggestion-person-${i}`, () => { const overlay = document.getElementById('loading-overlay'); if (overlay) overlay.hidden = false; location.href = p.url; });
+          const li = option(`suggestion-person-${i}`, () => {
+            // Warnings chosen in the search box carry over to the filmography.
+            const url = new URL(p.url, location.origin);
+            const topics = [...document.querySelectorAll('#search-form input[name="topic"]')].map(el => el.value);
+            if (topics.length) {
+              topics.forEach(t => url.searchParams.append('topic', t));
+              url.searchParams.set('answer', document.querySelector('input[name="answer"][form="search-form"]:checked')?.value || 'No');
+            }
+            const overlay = document.getElementById('loading-overlay'); if (overlay) overlay.hidden = false;
+            location.href = url.pathname + url.search;
+          });
           const face = document.createElement('span'); face.className = 'suggestion-poster suggestion-face'; face.textContent = p.name.slice(0, 1);
           const text = document.createElement('span'); text.className = 'suggestion-text';
           const name = document.createElement('span'); name.className = 'suggestion-title'; name.textContent = p.name;

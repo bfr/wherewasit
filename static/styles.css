@@ -571,3 +571,5 @@ summary::-webkit-details-marker { display: none; }
 .result-check .warning-answer { min-width: 0; font-weight: 600; }
 .warning-filter-note { margin: 0 0 8px; }
 .link-button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.warning-filter-active { margin: 6px 0 10px; color: var(--ink-mute); font-size: 14px; }
+.related-title .result-check { margin-top: 6px; }

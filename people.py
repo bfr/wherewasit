@@ -406,7 +406,8 @@ def person_titles(person_id, source, role, page=0, exclude=''):
             titles = [];seen = set()
             for row in rows[:12]:
                 imdb_id = _value(row,'imdbId')
-                if not re.fullmatch(r'tt[0-9]{7,12}',imdb_id) or imdb_id in seen: continue
+                # No English name on Wikidata: the label is just the entity ID, so leave the title out.
+                if not re.fullmatch(r'tt[0-9]{7,12}',imdb_id) or imdb_id in seen or re.fullmatch(r'Q[0-9]+',_value(row,'workLabel')): continue
                 seen.add(imdb_id)
                 titles.append({'imdb_id':imdb_id,'node_id':'','title':_value(row,'workLabel'),
                                'year':_value(row,'released')[:4],
@@ -556,11 +557,12 @@ def warning_topics():
 def content_warnings(node_id, chosen=()):
     """Community content warnings from DoesTheDogDie, matched by IMDb ID. None when off or the title has no IMDb ID.
 
+    node_id is a JustWatch ID (tm…/ts…) or an IMDb ID (tt…, as Wikidata filmographies list them).
     The votes are cached a week; the person's chosen topics (IDs) are listed first, answered or not.
     """
-    if not re.fullmatch(r'(?:tm|ts)[0-9]{1,12}', node_id or ''): raise ValueError('Invalid title')
+    if not re.fullmatch(r'(?:tm|ts)[0-9]{1,12}|tt[0-9]{7,12}', node_id or ''): raise ValueError('Invalid title')
     if not warnings_enabled(): return None
-    imdb_id = _title_ids(node_id)['imdb_id']
+    imdb_id = node_id if node_id.startswith('tt') else _title_ids(node_id)['imdb_id']
     if not re.fullmatch(r'tt[0-9]{7,12}', imdb_id): return None
     def load():
         items = [i for i in _dtdd('/items', {'imdb': imdb_id}) or [] if isinstance(i, dict) and i.get('imdbId') == imdb_id]
@@ -602,7 +604,7 @@ def warning_badges(node_ids, chosen):
     return badges
 
 
-def warning_check(node_ids, chosen, answer):
+def warning_check(node_ids, chosen, answer, limit=8):
     """Each listed title against the chosen warnings: {node_id: {'status': 'pass'|'fail'|'unknown', 'hits': [...]}}.
 
     answer 'No' (not in it): fail if any chosen warning is voted Yes, pass if all are voted No.
@@ -611,7 +613,7 @@ def warning_check(node_ids, chosen, answer):
     """
     other = 'Yes' if answer == 'No' else 'No'
     results = {}
-    for node_id in list(dict.fromkeys(node_ids))[:8]:
+    for node_id in list(dict.fromkeys(node_ids))[:limit]:
         try:
             found = content_warnings(node_id, chosen)
         except (MetadataUnavailable, ValueError):

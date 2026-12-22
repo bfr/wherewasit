@@ -164,6 +164,36 @@ class BadgesAndCheckedTest(WarningsTest):
         self.assertEqual(self.client.get('/api/warning-check?ids=tm10').get_json(), {'results': {}})  # Nothing chosen.
 
 
+class FilmographyFilterTest(WarningsTest):
+    def person(self, query=''):
+        data = {'name': 'Keanu Reeves', 'has_next': True, 'titles': [
+            {'node_id': 'tm10', 'imdb_id': 'tt0133093', 'title': 'The Matrix', 'year': 1999, 'type': 'MOVIE', 'poster': '', 'description': '', 'roles': ['Actor'], 'character': 'Neo'},
+            {'node_id': '', 'imdb_id': 'tt0111257', 'title': 'Speed', 'year': '1994', 'type': 'MOVIE', 'poster': '', 'description': '', 'roles': ['Actor'], 'character': ''}]}
+        with patch.object(people, 'person_titles', return_value=data):
+            return self.client.get('/people/wikidata/Q43416?role=ACTOR&name=Keanu+Reeves' + query).get_data(as_text=True)
+
+    def test_warnings_carry_over_to_the_filmography(self):
+        html = self.person('&topic=155&topic=153&answer=No')
+        self.assertIn('Filtered: there are spiders, warning 153 not in it', html)  # 153 is not in this test's topic list.
+        self.assertIn('Remove filter', html); self.assertIn('warning-filter.js', html)
+        self.assertIn('data-warning-check="tm10"', html); self.assertIn('data-warning-check="tt0111257"', html)  # IMDb ID when no JustWatch one.
+        self.assertIn('&#34;limit&#34;: 12', html)
+        before_link = html[:html.index('More titles')]
+        self.assertIn('topic=155&amp;topic=153&amp;answer=No', before_link[before_link.rindex('href='):])  # Next page keeps the filter.
+
+    def test_no_filter_without_warnings(self):
+        html = self.person()
+        self.assertNotIn('data-warning-filter', html); self.assertNotIn('warning-filter.js', html)
+        self.assertNotIn('answer=', html[html.index('More titles') - 400:html.index('More titles')])
+
+    def test_check_accepts_imdb_ids_and_twelve_titles(self):
+        results = self.client.get('/api/warning-check?ids=tt0133093&topic=153&answer=No').get_json()['results']
+        self.assertEqual(results['tt0133093']['status'], 'pass')
+        self.ids.assert_not_called()  # IMDb ID used as it is.
+        ids = ','.join(f'tm{i}' for i in range(10, 30))
+        self.assertEqual(len(self.client.get(f'/api/warning-check?ids={ids}&topic=153').get_json()['results']), 12)
+
+
 class QuotaTest(unittest.TestCase):
     def setUp(self):
         people._DTDD_PAUSE['until'] = 0

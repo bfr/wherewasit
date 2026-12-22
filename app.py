@@ -527,10 +527,11 @@ def checked_titles():
 def warning_check():
     """Check listed titles against chosen warnings: pass, fail, or unknown (mixed or too few votes)."""
     chosen, answer = _warning_search_args(request.args)
-    ids = [i for i in request.args.get("ids", "").split(",") if re.fullmatch(r"(?:tm|ts)[0-9]{1,12}", i)][:8]
+    # JustWatch IDs, or IMDb IDs for Wikidata filmographies. 12 at most: 2 DoesTheDogDie requests per new title.
+    ids = [i for i in request.args.get("ids", "").split(",") if re.fullmatch(r"(?:tm|ts)[0-9]{1,12}|tt[0-9]{7,12}", i)][:12]
     if not chosen or not people.warnings_enabled():
         return jsonify(results={})
-    response = jsonify(results=people.warning_check(ids, chosen, answer))
+    response = jsonify(results=people.warning_check(ids, chosen, answer, limit=12))
     response.headers["Cache-Control"] = "no-store"
     return response
 
@@ -619,13 +620,22 @@ def person_view(source, person_id):
         page = int(request.args.get("page", "0"))
         data = people.person_titles(person_id, source, role, page, exclude=excluded)
         name = data["name"] or name
+        # Content warnings chosen in the search box carry over: the titles are filtered after the page loads.
+        warning_topics, warning_answer = _warning_search_args(request.args) if people.warnings_enabled() else ([], "No")
+        try:
+            topic_names = {t["id"]: t["name"] for t in people.warning_topics()} if warning_topics else {}
+        except people.MetadataUnavailable:
+            topic_names = {}
         listed = [t for t in data["titles"] if t.get("node_id")]
         store.save_titles([{**t, "kind": t.get("type"), "year": int(t["year"]) if str(t.get("year")).isdigit() else None}
                            for t in listed])
         warm_titles([t["node_id"] for t in listed])
         return render_template("person.html", person_name=name, data=data, role=role, page=page,
                    source=source, person_id=person_id, origin=origin, exclude=excluded, return_to=return_to,
-                   back_url=request.full_path.rstrip("?"), error=None)
+                   back_url=request.full_path.rstrip("?"), error=None, warning_topics=warning_topics,
+                   warning_answer=warning_answer, warning_names=[topic_names.get(t, f"warning {t}") for t in warning_topics],
+                   unfiltered_url=url_for("person_view", source=source, person_id=person_id, role=role, name=name,
+                                          origin=origin, exclude=excluded, return_to=return_to, page=page))
     except ValueError:
         return render_template("person.html", person_name=name, data=None, error="This person link is not valid.", return_to=return_to), 400
     except people.MetadataUnavailable:

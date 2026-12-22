@@ -92,4 +92,41 @@
     if (details.open) start();
   }
   document.querySelectorAll('details.warning-filter').forEach(setup);
+
+  // Lists with warnings chosen (search results, filmographies): check the titles, hide those that fail,
+  // mark unclear ones. Rows carry data-warning-row; each has a [data-warning-check] slot with its ID.
+  async function filterList(list) {
+    const {topics, answer, limit = 8} = JSON.parse(list.dataset.warningFilter);
+    const allSlots = [...list.querySelectorAll('[data-warning-check]')];
+    const slots = allSlots.slice(0, limit);
+    const note = document.createElement('p'); note.className = 'credits-note warning-filter-note';
+    note.textContent = 'Checking content warnings…'; list.before(note);
+    const chip = (text, kind) => { const c = document.createElement('span'); c.className = `warning-answer warning-${kind}`; c.textContent = text; return c; };
+    try {
+      const params = new URLSearchParams({ids: slots.map(s => s.dataset.warningCheck).join(','), answer});
+      topics.forEach(t => params.append('topic', t));
+      const response = await fetch(`/api/warning-check?${params}`, {cache:'no-store'});
+      if (!response.ok) throw new Error();
+      const {results} = await response.json();
+      let hidden = 0;
+      slots.forEach(slot => {
+        const result = results[slot.dataset.warningCheck];
+        const row = slot.closest('[data-warning-row]');
+        if (!result) { slot.append(chip('Not checked', 'unknown')); return; }
+        if (result.status === 'fail') { row.classList.add('warning-hidden'); row.hidden = true; hidden++; slot.append(chip(`${result.hits.join(', ')}: ${answer === 'No' ? 'in it' : 'not in it'}`, 'yes')); }
+        else if (result.status === 'pass') slot.append(chip(answer === 'No' ? 'Clear of your search' : 'Has them all', 'no'));
+        else slot.append(chip(`Unsure: ${result.note}`, 'unknown'));
+      });
+      allSlots.slice(limit).forEach(slot => slot.append(chip('Not checked', 'unknown')));
+      note.replaceChildren(hidden ? `Hid ${hidden} title${hidden === 1 ? '' : 's'} that ${hidden === 1 ? "doesn't" : "don't"} match. ` : `Checked the first ${slots.length} titles. `);
+      if (hidden) {
+        const show = document.createElement('button'); show.type = 'button'; show.className = 'link-button'; show.textContent = 'Show them';
+        show.addEventListener('click', () => { list.querySelectorAll('.warning-hidden').forEach(r => { r.hidden = false; }); show.remove(); });
+        note.append(show, '. ');
+      }
+      const link = document.createElement('a'); link.href = 'https://www.doesthedogdie.com'; link.target = '_blank'; link.rel = 'noopener noreferrer';
+      link.textContent = 'Powered by DoesTheDogDie.com'; note.append('Community votes, may be incomplete. ', link);
+    } catch (_) { note.textContent = 'Content warnings could not be checked right now; nothing is hidden.'; }
+  }
+  document.querySelectorAll('[data-warning-filter]').forEach(filterList);
 })();
